@@ -1,0 +1,535 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=1in]{geometry}
+\usepackage{hyperref}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage{listings}
+\usepackage{tcolorbox}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!60!black,
+    urlcolor=blue!60!black
+}
+
+\titleformat{\section}{\Large\bfseries}{}{0em}{}[\titlerule]
+\titleformat{\subsection}{\large\bfseries}{}{0em}{}
+\titleformat{\subsubsection}{\normalsize\bfseries}{}{0em}{}
+
+\pagestyle{fancy}
+\fancyhf{}
+\rhead{Cascade --- Hackathon Proposal}
+\lhead{Build with DataHub}
+\cfoot{\thepage}
+
+\definecolor{codegreen}{rgb}{0,0.6,0}
+\definecolor{codegray}{rgb}{0.5,0.5,0.5}
+\definecolor{codepurple}{rgb}{0.58,0,0.82}
+\definecolor{backcolour}{rgb}{0.95,0.95,0.95}
+
+\lstdefinestyle{mystyle}{
+    backgroundcolor=\color{backcolour},
+    basicstyle=\ttfamily\small,
+    breakatwhitespace=false,
+    breaklines=true,
+    keepspaces=true,
+    showspaces=false,
+    showstringspaces=false,
+    showtabs=false,
+    tabsize=2,
+    frame=single,
+    framerule=0.5pt
+}
+\lstset{style=mystyle}
+
+\begin{document}
+
+% ============================================================================
+% TITLE PAGE
+% ============================================================================
+\begin{titlepage}
+\centering
+\vspace*{2cm}
+
+{\Huge\bfseries Cascade\par}
+\vspace{0.5cm}
+{\LARGE Silent Failure Predictor for\\Data Schema Changes\par}
+
+\vspace{2cm}
+
+{\Large Hackathon Proposal\par}
+\vspace{0.3cm}
+{\large ``Build with DataHub: The Agent Hackathon''\par}
+
+\vspace{3cm}
+
+\begin{tabular}{ll}
+\textbf{Authors:} & Ayan Roy, Kaustuvi Basu \\
+\textbf{Date:} & July 16, 2026 \\
+\textbf{Category:} & Agents That Do Real Work \\
+\textbf{Submission Deadline:} & August 10, 2026 \\
+\end{tabular}
+
+\vfill
+{\small Submitted to Devpost --- \url{https://datahub.devpost.com}}
+\end{titlepage}
+
+% ============================================================================
+% TABLE OF CONTENTS
+% ============================================================================
+\tableofcontents
+\newpage
+
+% ============================================================================
+% EXECUTIVE SUMMARY
+% ============================================================================
+\section{Executive Summary}
+
+Cascade is an AI agent that predicts \textbf{silent data failures} before they happen. When someone proposes a schema change---dropping a column, changing a data type, altering permissions---Cascade doesn't just tell you what's downstream (DataHub already does that). It tells you \textbf{how each downstream consumer will break, how silently, and how long until anyone notices.}
+
+It's the difference between a smoke detector and a fire investigator. DataHub's Impact Analysis is the smoke detector---it says ``things are connected.'' Cascade is the investigator who says ``if you pull this wire, the sprinkler system won't fail immediately---it'll fail in 12 days when there's actually a fire.''
+
+% ============================================================================
+% THE PROBLEM
+% ============================================================================
+\section{The Problem: Why This Matters Right Now}
+
+\subsection{Two of the Biggest Tech Outages Had the Same Root Cause}
+
+\subsubsection{Snowflake --- December 16, 2025}
+
+Snowflake pushed a software update containing a \textbf{backwards-incompatible database schema change}. Previous release packages referenced fields that no longer existed in the new schema. Result: \textbf{13-hour global outage across 10 regions}. Users couldn't query data, ingest files, or perform any operations.
+
+The root cause wasn't complicated. A schema changed, and nobody traced what that schema change would do to the systems consuming it.
+
+\subsubsection{Cloudflare --- November 18, 2025}
+
+A routine database permission change caused a metadata query to return \textbf{more rows than before} (because the new permissions exposed an additional schema). A downstream system---the Bot Management configuration generator---had never been designed to handle that many rows. The generated file exceeded a hardcoded size limit. The traffic routing software crashed. Result: \textbf{global internet disruption affecting millions of websites}.
+
+Again---a metadata change. Again---nobody understood the downstream behavioral impact. The lineage connection existed, but nobody understood what would happen \textit{semantically} when the output changed.
+
+\subsection{The Common Thread}
+
+Both outages share a pattern:
+
+\begin{enumerate}
+    \item Someone makes a seemingly safe metadata/schema change
+    \item The change propagates through a dependency chain
+    \item Something downstream doesn't \textit{fail} immediately---it behaves \textit{differently}
+    \item The different behavior triggers a cascade of increasingly severe consequences
+    \item By the time someone notices, the damage is widespread
+\end{enumerate}
+
+\subsection{Why Existing Tools Don't Solve This}
+
+\begin{longtable}{p{4cm}p{4.5cm}p{5cm}}
+\toprule
+\textbf{Tool} & \textbf{What It Does} & \textbf{What It Misses} \\
+\midrule
+DataHub Impact Analysis & Shows you what's downstream (graph traversal) & Doesn't tell you \textit{how} each downstream thing will react to your specific change \\
+\midrule
+Data quality assertions & Catches known failure modes you've already anticipated & Doesn't predict \textit{new} failure modes from a proposed change \\
+\midrule
+Schema validation (dbt, Great Expectations) & Validates data against predefined rules & Rules must be written \textit{before} the problem---reactive, not predictive \\
+\midrule
+CI/CD pipeline tests & Catches breaking changes the tests cover & Doesn't catch silent behavioral changes (precision loss, NULL handling, volume changes) \\
+\bottomrule
+\end{longtable}
+
+\begin{tcolorbox}[colback=red!5!white,colframe=red!50!black,title=The Gap]
+\textbf{No tool today predicts how a specific proposed change will behaviorally affect downstream consumers.}
+\end{tcolorbox}
+
+% ============================================================================
+% OUR SOLUTION
+% ============================================================================
+\section{Our Solution: Cascade}
+
+\subsection{What It Is}
+
+Cascade is an AI agent that acts as a \textbf{pre-deployment safety gate} for schema and metadata changes. Before any change is applied to your data platform, you ask Cascade: ``What will happen if I do this?''
+
+Cascade combines two things:
+\begin{enumerate}
+    \item \textbf{DataHub's metadata graph} (deterministic)---to find all downstream dependencies
+    \item \textbf{LLM-powered semantic reasoning} (non-deterministic)---to interpret \textit{how} each dependency will react to the specific change
+\end{enumerate}
+
+\subsection{How It Works --- A Concrete Example}
+
+\textbf{You say:} ``I want to change the \texttt{amount} column from \texttt{DECIMAL(10,2)} to \texttt{INTEGER} in the payments table.''
+
+\textbf{Cascade responds:}
+
+\begin{tcolorbox}[colback=gray!5!white,colframe=gray!75!black]
+\textbf{Lineage scan complete --- 6 downstream consumers found.}
+
+\vspace{0.3cm}
+\textcolor{red}{\textbf{SILENT CORRUPTION: \texttt{daily\_revenue\_rollup} pipeline}}
+\begin{itemize}[nosep]
+    \item This pipeline runs \texttt{SUM(amount)} grouped by date
+    \item Changing to INTEGER truncates decimals: \$1,234.56 becomes \$1,234
+    \item Impact: \textasciitilde\$0.50 lost per row $\times$ 2M rows/day = \textbf{\$1M/day revenue undercount}
+    \item This won't trigger any error. The pipeline will succeed. The numbers will just be wrong.
+    \item Estimated time to detection: \textbf{3--5 business days}
+\end{itemize}
+
+\vspace{0.3cm}
+\textcolor{red}{\textbf{ASSERTION FAILURE: \texttt{amount\_precision\_check}}}
+\begin{itemize}[nosep]
+    \item DataHub has a quality assertion expecting DECIMAL precision
+    \item Will fire a CRITICAL alert within 1 hour of change
+    \item Estimated time to detection: \textbf{$<$ 1 hour}
+\end{itemize}
+
+\vspace{0.3cm}
+\textcolor{orange}{\textbf{SILENT CORRUPTION: \texttt{avg\_transaction\_value} ML feature}}
+\begin{itemize}[nosep]
+    \item Feature store ingests \texttt{amount} for model training
+    \item Truncated values shift the feature distribution
+    \item Model drift detection won't catch this until next evaluation
+    \item Estimated time to detection: \textbf{7--14 days}
+    \item Estimated model accuracy degradation: $-2$--$5\%$
+\end{itemize}
+
+\vspace{0.3cm}
+\textcolor{green!50!black}{\textbf{SAFE: 3 other consumers}} access via API abstraction layer
+
+\vspace{0.3cm}
+\textbf{Recommended action:} Keep DECIMAL. If you must change, add a data quality assertion on the downstream aggregation.
+
+\textbf{Shall I create the assertion in DataHub and add a deprecation tag?}
+\end{tcolorbox}
+
+\subsection{What Makes This Different from ``Just Querying Lineage''}
+
+\begin{longtable}{p{5.5cm}p{7.5cm}}
+\toprule
+\textbf{DataHub Impact Analysis (existing)} & \textbf{Cascade (our agent)} \\
+\midrule
+``6 things are downstream of this column'' & ``3 will break silently, 1 will alert, 2 are safe---here's why for each'' \\
+\midrule
+Shows the graph & Interprets what the graph \textbf{means} for a specific change \\
+\midrule
+Static---same output regardless of what change you propose & Dynamic---output changes based on the nature of the proposed change \\
+\midrule
+Deterministic (no AI needed) & Requires LLM reasoning about SQL semantics, type coercion, NULL behavior \\
+\midrule
+Read-only visualization & Takes action---writes governance proposals, deprecation tags, assertions back to DataHub \\
+\bottomrule
+\end{longtable}
+
+% ============================================================================
+% WHY AN AGENT
+% ============================================================================
+\section{Why This Requires an Agent (Not Traditional Automation)}
+
+This is a critical question. If a deterministic script could do this, we shouldn't use AI. Here's why traditional automation fails:
+
+\subsection{The Problem Space Is Infinite}
+
+A ``schema change'' isn't one thing. It's:
+\begin{itemize}[nosep]
+    \item Column type changes (DECIMAL$\rightarrow$INT, VARCHAR$\rightarrow$TEXT, TIMESTAMP$\rightarrow$DATE)
+    \item Column removals
+    \item Column renames
+    \item Nullability changes (NOT NULL $\rightarrow$ NULLABLE)
+    \item Default value changes
+    \item Permission changes
+    \item Semantic value changes (``active''/``inactive'' $\rightarrow$ ``1''/``0'')
+\end{itemize}
+
+And each downstream consumer reacts differently based on:
+\begin{itemize}[nosep]
+    \item What SQL it runs (GROUP BY? JOIN? WHERE filter? Aggregation?)
+    \item What framework it uses (does Spark handle NULLs differently than Pandas?)
+    \item What assumptions are hardcoded (file size limits, row count expectations)
+    \item What data contracts exist
+\end{itemize}
+
+\textbf{You can't write rules for every combination.} The number of (change type $\times$ consumer pattern) permutations is effectively infinite. This is exactly the kind of pattern-matching + reasoning that LLMs excel at.
+
+\subsection{The Reasoning Must Be Explainable}
+
+When the agent says ``this will cause silent corruption,'' it needs to explain \textit{why}---showing the SQL pattern, the type coercion behavior, the expected vs. actual output. A rule engine can flag; only an LLM can explain.
+
+\subsection{The Recommendations Require Judgment}
+
+``Should you add a default value or make it nullable?'' depends on the business context, the downstream use cases, the data volume, the team's risk tolerance. The agent synthesizes all available metadata to make a contextual recommendation.
+
+% ============================================================================
+% ARCHITECTURE
+% ============================================================================
+\section{Technical Architecture}
+
+\subsection{Components}
+
+\begin{lstlisting}
++------------------------------------------------------+
+|  User Interface                                       |
+|  (Claude Desktop / CLI / Web UI)                      |
+|  "I want to drop column X from table Y"              |
++------------------------+-----------------------------+
+                         | MCP Protocol
++------------------------v-----------------------------+
+|  Cascade MCP Server (Python + FastMCP)               |
+|                                                       |
+|  Tools:                                               |
+|  * analyze_change_impact(dataset, change_description) |
+|  * get_semantic_dependencies(dataset, column)         |
+|  * predict_failure_mode(consumer, change_type)        |
+|  * estimate_detection_latency(failure_mode)           |
+|  * propose_governance_action(impact_report)           |
+|  * simulate_known_incident(pattern_name)              |
+|  * write_deprecation_proposal(dataset, column, plan)  |
+|                                                       |
+|  Internally uses:                                     |
+|  +-- DataHub MCP Server (reads lineage, schema, etc.) |
+|  +-- DataHub Python SDK (writes tags, proposals)      |
++------------------------+-----------------------------+
+                         |
++------------------------v-----------------------------+
+|  DataHub Instance (local Docker)                      |
+|  Pre-populated with synthetic but realistic data:     |
+|  * 30+ datasets across multiple platforms             |
+|  * Column-level lineage                               |
+|  * SQL query history                                  |
+|  * Ownership metadata                                 |
+|  * Data quality assertions                            |
+|  * Glossary terms (PII, financial, etc.)              |
++------------------------------------------------------+
+\end{lstlisting}
+
+\subsection{How It Uses DataHub (Two-Way Integration)}
+
+\textbf{Reads from DataHub (via MCP Server):}
+\begin{itemize}[nosep]
+    \item Column-level lineage---to find all downstream consumers of a specific column
+    \item Schema metadata---to understand current types, constraints, nullability
+    \item Query history---to see actual SQL patterns consuming the data
+    \item Ownership---to know who to notify
+    \item Quality signals---to know what assertions already exist
+    \item Glossary terms---to understand semantic meaning (PII? Financial data?)
+\end{itemize}
+
+\textbf{Writes back to DataHub (via Python SDK):}
+\begin{itemize}[nosep]
+    \item Deprecation tags on columns proposed for removal
+    \item Governance proposal documents attached to affected datasets
+    \item New quality assertions to catch predicted failure modes
+    \item Updated descriptions warning about upcoming changes
+    \item Owner notifications via DataHub's native mechanisms
+\end{itemize}
+
+\subsection{Technology Stack}
+
+\begin{longtable}{p{3.5cm}p{4.5cm}p{5.5cm}}
+\toprule
+\textbf{Component} & \textbf{Choice} & \textbf{Rationale} \\
+\midrule
+DataHub & Docker Quickstart & Official, free, runs locally \\
+LLM & LLM-agnostic (OpenAI, Anthropic, Ollama) & Supports any MCP-compatible client. Best tool-use provider chosen for final demo. \\
+MCP Server & Python + FastMCP & Clean, standard implementation \\
+DataHub reads & Official MCP Server & Required by hackathon \\
+DataHub writes & \texttt{datahub-agent-context} SDK & For writing tags, docs, assertions \\
+Demo data & Official DataHub datapacks & \texttt{showcase-ecommerce} (1,049 entities), \texttt{nyc-taxi} (planted issues) \\
+Agent orchestration & Direct MCP client & Keep it simple \\
+\bottomrule
+\end{longtable}
+
+\subsection{Demo Data (Provided by DataHub)}
+
+The hackathon provides official sample datasets that eliminate the need to build synthetic data:
+
+\begin{itemize}[nosep]
+    \item \textbf{\texttt{showcase-ecommerce}} --- 1,049 entities across Snowflake, Looker, PowerBI, Tableau, dbt, Spark, PostgreSQL, S3. Cross-platform lineage, governance, glossary, and domains. Loaded with: \texttt{datahub datapack load showcase-ecommerce}
+    \item \textbf{\texttt{nyc-taxi}} --- NYC Yellow Taxi Trip Records with a 3-stage pipeline and planted freshness issues. Ideal for demonstrating detection of real problems.
+    \item \textbf{\texttt{healthcare}} --- Synthetic patient records with planted data quality issues. Good for sensitive-data scenarios (PII, compliance).
+\end{itemize}
+
+These datasets are Apache 2.0 safe and provide rich lineage graphs for Cascade to reason over.
+
+% ============================================================================
+% PRODUCTION DEPLOYMENT VISION
+% ============================================================================
+\section{Production Deployment Vision}
+
+While the hackathon submission demonstrates Cascade as an interactive tool, enterprise teams would deploy it in two complementary modes:
+
+\subsection{Mode 1: Interactive (Developer-Facing)}
+
+A developer is \textit{thinking about} a change but hasn't committed to it yet. They open their LLM client (Claude Desktop, Cursor, or their IDE) with Cascade's MCP server connected and ask:
+
+\begin{quote}
+``What would happen if I drop the \texttt{customer\_email} column from \texttt{raw\_customers}?''
+\end{quote}
+
+This is exploratory---like running \texttt{git diff} before committing. A voluntary safety check before writing the PR.
+
+\subsection{Mode 2: Automated Gate (CI/CD-Triggered)}
+
+A schema change proposal is \textit{submitted}---a dbt PR, a Terraform plan, a migration script, or a schema registry change request. Cascade is triggered automatically:
+
+\begin{itemize}[nosep]
+    \item A PR touches a \texttt{.sql} migration file $\rightarrow$ GitHub Action invokes Cascade
+    \item A schema registry change is proposed $\rightarrow$ webhook triggers Cascade
+    \item A dbt model changes a column definition $\rightarrow$ pre-merge hook calls Cascade
+\end{itemize}
+
+The Failure Report is posted as a PR comment, and merging is blocked until all \texttt{silent\_corruption} findings are acknowledged by a data owner. This is a mandatory gate---like a required code review, but for data impact.
+
+\subsection{Hackathon Scope vs. Production}
+
+\begin{longtable}{p{6cm}p{7cm}}
+\toprule
+\textbf{Hackathon (what we build)} & \textbf{Production (what enterprises deploy)} \\
+\midrule
+Mode 1: Interactive MCP server & Both Mode 1 + Mode 2 \\
+\midrule
+Developer asks questions manually & CI/CD triggers analysis on every schema PR \\
+\midrule
+Report shown in chat & Report posted as PR comment + merge gate \\
+\midrule
+Write-back to local DataHub & Write-back + Slack/Teams notifications to owners \\
+\midrule
+Single user & Org-wide policy: no schema change without Cascade approval \\
+\bottomrule
+\end{longtable}
+
+Both modes use the exact same Cascade engine underneath. The difference is who triggers it and where the output goes. Building Mode 1 for the hackathon gives us the complete reasoning engine; Mode 2 is a deployment wrapper on top.
+
+% ============================================================================
+% COMPETITIVE LANDSCAPE
+% ============================================================================
+\section{Competitive Landscape \& Differentiation}
+
+\subsection{vs. DataHub's Built-in Impact Analysis}
+DataHub Impact Analysis is a UI feature that shows upstream/downstream dependencies in a graph. It answers ``what depends on this?'' Cascade answers ``what happens to each dependency if I make this specific change?''---a fundamentally different question requiring AI reasoning.
+
+\subsection{vs. dbt Schema Tests / Great Expectations}
+These validate data against rules \textit{you've already written}. They're reactive---they catch problems you anticipated. Cascade is predictive---it catches problems you haven't anticipated yet, by reasoning about the semantic implications of a proposed change.
+
+\subsection{vs. Atlas (Database Migration Tool with AI)}
+Atlas helps with the mechanics of executing schema migrations safely. Cascade operates at a higher level---it's not about executing the migration, it's about deciding \textit{whether} the migration is safe to execute in the first place, given the full data ecosystem context.
+
+\subsection{vs. ClickUp's Schema Migration Assistant}
+A template/description---not a working tool. Doesn't integrate with any metadata platform. Doesn't use real lineage data.
+
+\subsection{Why Cascade Is Uniquely Enabled by DataHub}
+Without DataHub, you'd need to manually discover dependencies, parse SQL, find owners, understand lineage. DataHub provides all of this as structured, queryable metadata via MCP. Cascade couldn't exist without a metadata platform like DataHub---it's the foundation that makes semantic reasoning \textit{possible}.
+
+% ============================================================================
+% RISK ASSESSMENT
+% ============================================================================
+\section{Risk Assessment}
+
+\begin{longtable}{p{3.5cm}p{2cm}p{1.5cm}p{5.5cm}}
+\toprule
+\textbf{Risk} & \textbf{Likelihood} & \textbf{Impact} & \textbf{Mitigation} \\
+\midrule
+Judges see it as ``just lineage traversal'' & Medium & High & Side-by-side demo: DataHub shows list $\rightarrow$ Cascade shows reasoning. Make difference visceral. \\
+\midrule
+LLM hallucination & Medium & Medium & Ground everything in DataHub metadata. Show reasoning chain. Include confidence scores. \\
+\midrule
+Too complex to set up for testing & Low & High & One-command Docker Compose. Pre-populated data. Fallback: recorded demo. \\
+\midrule
+Someone else builds same thing & Low & Medium & Semantic reasoning + detection latency estimation is our differentiator. \\
+\midrule
+DataHub MCP Server missing capabilities & Low & Medium & Verified available tools: \texttt{get\_lineage}, \texttt{list\_schema\_fields}, \texttt{get\_dataset\_queries}, \texttt{get\_entities}, \texttt{search}. \\
+\bottomrule
+\end{longtable}
+
+% ============================================================================
+% TIMELINE
+% ============================================================================
+\section{Timeline}
+
+\begin{longtable}{p{1.5cm}p{3cm}p{8.5cm}}
+\toprule
+\textbf{Week} & \textbf{Dates} & \textbf{Deliverables} \\
+\midrule
+1 & July 6--13 & Register on Devpost. DataHub local setup. Load \texttt{showcase-ecommerce} + \texttt{nyc-taxi} datapacks. Research DataHub MCP Server tools in depth. \\
+\midrule
+2 & July 14--20 & Implement Cascade MCP Server skeleton. Core tool: \texttt{analyze\_change\_impact}. Wire up DataHub MCP Server reads. \\
+\midrule
+3 & July 21--27 & Semantic reasoning engine. Write-back tools (tags, proposals, assertions). Integration testing. \\
+\midrule
+4 & July 28--Aug 3 & Incident simulation feature. Edge cases. Polish. Open-source contribution PR to \texttt{datahub-skills}. \\
+\midrule
+5 & Aug 4--10 & Demo video. README. Examples folder. Submission on Devpost. \\
+\bottomrule
+\end{longtable}
+
+% ============================================================================
+% OSS CONTRIBUTION
+% ============================================================================
+\section{Open-Source Contribution (Bonus Points)}
+
+Planned contribution to \textbf{\texttt{datahub-project/datahub-skills}} (the official DataHub Skills repository):
+\begin{itemize}
+    \item A new \textbf{DataHub Skill}: \texttt{semantic\_change\_impact\_analysis} --- a reusable skill that any agent can invoke to get semantic failure predictions for proposed schema changes
+    \item Improved documentation for the Agent Context Kit showing this use case pattern
+    \item Or: an RFC proposing a ``Change Proposal'' metadata aspect natively in DataHub
+\end{itemize}
+
+% ============================================================================
+% BUDGET
+% ============================================================================
+\section{Budget}
+
+\begin{tabular}{ll}
+\toprule
+\textbf{Item} & \textbf{Cost} \\
+\midrule
+DataHub & Free (open source, local Docker) \\
+LLM API & \textasciitilde\$20--50 (or \$0 with Ollama locally) \\
+Demo data & Free (official DataHub datapacks) \\
+GitHub repo & Free \\
+Video hosting (YouTube) & Free \\
+\midrule
+\textbf{Total} & \textbf{$<$ \$50 (or \$0 if using Ollama)} \\
+\bottomrule
+\end{tabular}
+
+% ============================================================================
+% EXPECTED OUTCOME
+% ============================================================================
+\section{Expected Outcome}
+
+\begin{itemize}
+    \item \textbf{Primary target:} Grand Prize (\$6,000)
+    \item \textbf{Fallback:} Challenge Winner for ``Agents That Do Real Work'' (\$3,000)
+    \item \textbf{Bonus:} Most Valuable Feedback Prize (\$50)---submitted separately
+\end{itemize}
+
+% ============================================================================
+% SUMMARY
+% ============================================================================
+\section{Summary}
+
+Cascade turns DataHub from a ``what's connected'' catalog into a ``what will break'' prediction engine. It's:
+
+\begin{itemize}
+    \item \textbf{Simple}---one MCP server, one agent, one DataHub instance
+    \item \textbf{Novel}---semantic failure prediction hasn't been built on DataHub before
+    \item \textbf{Necessary}---Snowflake and Cloudflare proved this in 2025
+    \item \textbf{Demonstrable}---``drop this column'' $\rightarrow$ instant, explainable impact analysis
+    \item \textbf{Contributable}---natural open-source addition to DataHub's skill ecosystem
+\end{itemize}
+
+\vspace{0.5cm}
+\begin{tcolorbox}[colback=blue!5!white,colframe=blue!50!black]
+The next major outage caused by a schema change is a matter of \textit{when}, not \textit{if}. Cascade makes sure it doesn't happen on your watch.
+\end{tcolorbox}
+
+\end{document}

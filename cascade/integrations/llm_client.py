@@ -24,6 +24,8 @@ class LLMClient:
         "openai": "gpt-4o",
         "anthropic": "claude-sonnet-4-20250514",
         "ollama": "llama3.2",
+        "gemini": "gemini-2.0-flash",
+        "groq": "llama-3.3-70b-versatile",
     }
 
     def __init__(
@@ -65,10 +67,10 @@ class LLMClient:
     # ------------------------------------------------------------------
 
     def _validate_provider(self) -> None:
-        if self.provider not in ("openai", "anthropic", "ollama"):
+        if self.provider not in ("openai", "anthropic", "ollama", "gemini", "groq"):
             raise ValueError(
                 f"Unsupported provider: {self.provider}. "
-                "Use 'openai', 'anthropic', or 'ollama'."
+                "Use 'openai', 'anthropic', 'ollama', 'gemini', or 'groq'."
             )
 
     # ------------------------------------------------------------------
@@ -87,6 +89,10 @@ class LLMClient:
             return await self._call_anthropic(prompt)
         elif self.provider == "ollama":
             return await self._call_ollama(prompt)
+        elif self.provider == "gemini":
+            return await self._call_gemini(prompt)
+        elif self.provider == "groq":
+            return await self._call_groq(prompt)
         # _validate_provider already raises for unknown values, but satisfy
         # type-checkers with an explicit return.
         return {}
@@ -135,6 +141,129 @@ class LLMClient:
             response.raise_for_status()
             data = response.json()
             return self._parse_json(data.get("response", "{}"))
+
+    async def _retry_with_backoff(self, coro_factory, max_retries: int = 5):
+        """Retry an async operation with exponential backoff on 429/5xx errors."""
+        import asyncio
+        for attempt in range(max_retries):
+            try:
+                return await coro_factory()
+            except httpx.HTTPStatusError as e:
+                if e.response.status_code == 429 or e.response.status_code >= 500:
+                    wait = (2 ** attempt) * 5  # 5s, 10s, 20s, 40s, 80s
+                    if attempt < max_retries - 1:
+                        await asyncio.sleep(wait)
+                        continue
+                raise
+
+    async def _call_gemini(self, prompt: str) -> dict[str, Any]:
+        """Call Google Gemini API with retry on rate limits."""
+        async def _do_call():
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                response = await client.post(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent?key={self.api_key}",
+                    json={
+                        "contents": [{"parts": [{"text": prompt}]}],
+                        "generationConfig": {"temperature": 0.1, "responseMimeType": "application/json"}
+                    },
+                )
+                response.raise_for_status()
+                data = response.json()
+                text = data["candidates"][0]["content"]["parts"][0]["text"]
+                return self._parse_json(text)
+        return await self._retry_with_backoff(_do_call)
+
+    async def _call_groq(self, prompt: str) -> dict[str, Any]:
+        """Call Groq API (OpenAI-compatible endpoint) with retry."""
+        async def _do_call():
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                response = await client.post(
+                    "https://api.groq.com/openai/v1/chat/completions",
+                    headers={"Authorization": f"Bearer {self.api_key}"},
+                    json={
+                        "model": self.model,
+                        "messages": [
+                            {"role": "system", "content": "You are a data impact analyzer. Always respond with valid JSON only."},
+                            {"role": "user", "content": prompt},
+                        ],
+                        "response_format": {"type": "json_object"},
+                        "temperature": 0.1,
+                    },
+                )
+                response.raise_for_status()
+                data = response.json()
+                return self._parse_json(data["choices"][0]["message"]["content"])
+        return await self._retry_with_backoff(_do_call)
+
+    # ------------------------------------------------------------------
+    # Text generation (for narrative composition)
+    # ------------------------------------------------------------------
+
+    async def generate_text(self, system_prompt: str, user_prompt: str) -> str:
+        """Generate free-form text (for narrative composition). Returns raw text, not JSON."""
+        if self.provider == "gemini":
+            async def _do_call():
+                async with httpx.AsyncClient(timeout=60.0) as client:
+                    response = await client.post(
+                        f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent?key={self.api_key}",
+                        json={
+                            "systemInstruction": {"parts": [{"text": system_prompt}]},
+                            "contents": [{"parts": [{"text": user_prompt}]}],
+                            "generationConfig": {"temperature": 0.7}
+                        },
+                    )
+                    response.raise_for_status()
+                    data = response.json()
+                    return data["candidates"][0]["content"]["parts"][0]["text"]
+            return await self._retry_with_backoff(_do_call)
+        elif self.provider == "openai":
+            import openai
+            client = openai.AsyncOpenAI(api_key=self.api_key)
+            response = await client.chat.completions.create(
+                model=self.model,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                temperature=0.7,
+            )
+            return response.choices[0].message.content
+        elif self.provider == "anthropic":
+            import anthropic
+            client = anthropic.AsyncAnthropic(api_key=self.api_key)
+            response = await client.messages.create(
+                model=self.model,
+                max_tokens=2048,
+                system=system_prompt,
+                messages=[{"role": "user", "content": user_prompt}],
+            )
+            return response.content[0].text
+        elif self.provider == "ollama":
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                response = await client.post(
+                    "http://localhost:11434/api/generate",
+                    json={"model": self.model, "system": system_prompt, "prompt": user_prompt, "stream": False},
+                )
+                response.raise_for_status()
+                return response.json().get("response", "")
+        elif self.provider == "groq":
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                response = await client.post(
+                    "https://api.groq.com/openai/v1/chat/completions",
+                    headers={"Authorization": f"Bearer {self.api_key}"},
+                    json={
+                        "model": self.model,
+                        "messages": [
+                            {"role": "system", "content": system_prompt},
+                            {"role": "user", "content": user_prompt},
+                        ],
+                        "temperature": 0.7,
+                    },
+                )
+                response.raise_for_status()
+                data = response.json()
+                return data["choices"][0]["message"]["content"]
+        return ""
 
     # ------------------------------------------------------------------
     # JSON parsing

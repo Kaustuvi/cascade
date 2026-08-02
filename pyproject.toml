@@ -1,6 +1,6 @@
 [build-system]
 requires = ["setuptools>=68", "wheel"]
-build-backend = "setuptools.backends.legacy:build"
+build-backend = "setuptools.build_meta"
 
 [project]
 name = "cascade"
@@ -16,6 +16,8 @@ dependencies = [
     "anthropic>=0.25",
     "pydantic>=2.0",
     "python-dotenv>=1.0",
+    "fastapi>=0.111",
+    "uvicorn>=0.30",
 ]
 
 [project.optional-dependencies]

@@ -1,0 +1,9 @@
+[
+  {
+    "urn": "urn:li:dataset:(urn:li:dataPlatform:snowflake,b2fd91.order_entry_db.analytics.order_details,PROD)",
+    "name": "order_details",
+    "type": "dataset",
+    "platform": "snowflake",
+    "description": "Denormalized order fact table joining orders, customers, products and shipping."
+  }
+]

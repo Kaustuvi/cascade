@@ -1,0 +1,7 @@
+[
+  {
+    "query_text": "SELECT [Value], [Total Revenue], [Total Orders] FROM Essential_KPI_Measures",
+    "query_type": "select",
+    "last_run": "2026-07-24T12:00:00Z"
+  }
+]

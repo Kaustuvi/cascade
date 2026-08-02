@@ -1,0 +1,37 @@
+[
+  {
+    "name": "ORDER_ID",
+    "type": "NUMBER",
+    "nullable": false,
+    "description": null,
+    "glossary_terms": []
+  },
+  {
+    "name": "ORDER_DATE",
+    "type": "DATE",
+    "nullable": false,
+    "description": null,
+    "glossary_terms": []
+  },
+  {
+    "name": "ORDER_TOTAL",
+    "type": "NUMBER(12,2)",
+    "nullable": false,
+    "description": "Order grand total in USD",
+    "glossary_terms": []
+  },
+  {
+    "name": "CUSTOMER_ID",
+    "type": "NUMBER",
+    "nullable": false,
+    "description": null,
+    "glossary_terms": []
+  },
+  {
+    "name": "CUST_EMAIL",
+    "type": "VARCHAR(255)",
+    "nullable": true,
+    "description": "Customer email address",
+    "glossary_terms": []
+  }
+]

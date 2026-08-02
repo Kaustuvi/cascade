@@ -1,0 +1,14 @@
+{
+  "urn": "urn:li:dataset:(urn:li:dataPlatform:powerbi,b2fd91.datahub_order_entries.Essential_KPI_Measures,PROD)",
+  "name": "Essential KPI Measures",
+  "type": "dataset",
+  "platform": "powerbi",
+  "owners": [
+    "urn:li:corpuser:finance_team"
+  ],
+  "tags": [],
+  "glossary_terms": [],
+  "assertions": [],
+  "has_freshness_sla": false,
+  "active_viewers": true
+}

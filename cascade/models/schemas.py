@@ -351,6 +351,15 @@ class FailureReport(BaseModel):
 # ---------------------------------------------------------------------------
 
 
+class AgentStep(BaseModel):
+    """A single step in the agent's reasoning pipeline."""
+    step: int
+    action: str  # e.g. "search_datasets", "get_lineage", "analyze_impact"
+    description: str  # human-readable description
+    result: str  # brief result summary
+    tool_call: str | None = None  # DataHub tool/API called, if any
+
+
 class AgentResponse(BaseModel):
     """Response returned by the AgentLoop's primary analyze tool.
 
@@ -379,4 +388,8 @@ class AgentResponse(BaseModel):
             "Dataset URN resolved from the natural language goal via search "
             "(None if the URN was explicitly provided in the goal)."
         ),
+    )
+    steps: list[AgentStep] = Field(
+        default_factory=list,
+        description="Agent reasoning trace — each step in the analysis pipeline.",
     )

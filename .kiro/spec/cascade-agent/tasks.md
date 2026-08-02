@@ -23,13 +23,13 @@ This plan implements the Cascade MCP server as a Python project using FastMCP. T
     - Implement `build_llm_client()` factory: returns `None` when `demo_mode=True` (forces rule-based fallback), otherwise reads env vars
     - _Requirements: 8.5, 9.4, 9.5, 12.1, 12.2_
 
-- [ ] 2. Implement data models and schema change parsing
+- [x] 2. Implement data models and schema change parsing
   - [x] 2.1 Create shared data models
     - Create `cascade/models/schemas.py` with all dataclass definitions: `SchemaChange`, `ChangeType` enum, `DownstreamEntity`, `SchemaField`, `DatasetQuery`, `ImpactPrediction`, `ImpactClassification` enum, `DetectionLatency`, `LatencyCategory` enum, `FailureReport`, `ReportSummary`
     - All models should be serializable to JSON (use `dataclasses.asdict` or Pydantic models)
     - _Requirements: 1.1, 1.2, 3.3, 4.1, 4.2, 5.1, 5.5_
 
-  - [ ] 2.2 Implement schema change parser
+  - [x] 2.2 Implement schema change parser
     - Create `cascade/core/parser.py` with `parse_schema_change()` that validates inputs and creates a `SchemaChange` object
     - Validate that `new_type` is provided when `change_type` is `change_type`, and `new_name` is provided when `change_type` is `rename`
     - Implement `schema_change_to_description()` to format back to human-readable text
@@ -42,8 +42,8 @@ This plan implements the Cascade MCP server as a Python project using FastMCP. T
     - Test round-trip: `parse(to_description(change)) == change`
     - _Requirements: 1.2, 1.4, 1.5_
 
-- [ ] 3. Implement integration layer — DataHub reader
-  - [ ] 3.1 Implement DataHub MCP client for read operations
+- [x] 3. Implement integration layer — DataHub reader
+  - [x] 3.1 Implement DataHub MCP client for read operations
     - Create `cascade/integrations/datahub_reader.py` with `DataHubReader` class
     - Implement `get_downstream_lineage()` with recursive traversal and cycle detection via `visited` set
     - Implement `get_schema_fields()`, `get_queries()`, `get_entity_details()`, `search_datasets()`
@@ -58,8 +58,8 @@ This plan implements the Cascade MCP server as a Python project using FastMCP. T
     - Mock httpx responses for all DataHub MCP tool calls
     - _Requirements: 2.2, 2.3_
 
-- [ ] 4. Implement integration layer — LLM client
-  - [ ] 4.1 Implement LLM client abstraction
+- [x] 4. Implement integration layer — LLM client
+  - [x] 4.1 Implement LLM client abstraction
     - Create `cascade/integrations/llm_client.py` with `LLMClient` class
     - Implement provider factory: `from_env()` classmethod to detect provider from environment
     - Implement `analyze()` method that sends prompt and parses JSON response
@@ -67,17 +67,17 @@ This plan implements the Cascade MCP server as a Python project using FastMCP. T
     - Return structured dict from LLM JSON response, with error handling for malformed responses
     - _Requirements: 9.4, 9.5_
 
-  - [ ] 4.2 Implement LLM prompt templates
+  - [x] 4.2 Implement LLM prompt templates
     - Create `cascade/prompts/templates.py` with the analysis prompt template
     - Template accepts: source dataset info, change description, consumer details, SQL queries, schema fields, assertions, glossary terms
     - Include clear output format specification (JSON with classification, severity, explanation, affected_queries)
     - _Requirements: 3.1, 3.2, 3.6_
 
-- [ ] 5. Checkpoint - Ensure all tests pass
+- [x] 5. Checkpoint - Ensure all tests pass
   - Ensure all tests pass, ask the user if questions arise.
 
-- [ ] 6. Implement core engine — Impact Analyzer
-  - [ ] 6.1 Implement semantic impact analyzer
+- [x] 6. Implement core engine — Impact Analyzer
+  - [x] 6.1 Implement semantic impact analyzer
     - Create `cascade/core/analyzer.py` with `ImpactAnalyzer` class
     - Implement `analyze_impact()` that takes a `SchemaChange` and list of downstream consumers with metadata
     - LLM-powered mode: construct prompt per consumer, call `LLMClient.analyze()`, parse into `ImpactPrediction`
@@ -94,8 +94,8 @@ This plan implements the Cascade MCP server as a Python project using FastMCP. T
     - Test: nullability change on JOIN key → SILENT_CORRUPTION
     - _Requirements: 3.3, 3.4, 3.5_
 
-- [ ] 7. Implement core engine — Detection Latency Estimator
-  - [ ] 7.1 Implement detection latency estimator
+- [x] 7. Implement core engine — Detection Latency Estimator
+  - [x] 7.1 Implement detection latency estimator
     - Create `cascade/core/latency.py` with `DetectionLatencyEstimator` class
     - Implement heuristic logic based on consumer type, assertions presence, and active users
     - Categorize into: IMMEDIATE (<1h), SHORT (1h–1d), MEDIUM (1d–1w), LONG (>1w)
@@ -109,8 +109,8 @@ This plan implements the Cascade MCP server as a Python project using FastMCP. T
     - Test SLA factoring reduces latency estimate
     - _Requirements: 4.2, 4.3, 4.4, 4.5_
 
-- [ ] 8. Implement core engine — Report Generator
-  - [ ] 8.1 Implement failure report generator with caching
+- [x] 8. Implement core engine — Report Generator
+  - [x] 8.1 Implement failure report generator with caching
     - Create `cascade/core/report.py` with `ReportGenerator` class
     - Implement `generate_report()` that assembles `FailureReport` from predictions
     - Sort predictions by severity (silent_corruption first, then assertion_failure, then safe)
@@ -128,8 +128,8 @@ This plan implements the Cascade MCP server as a Python project using FastMCP. T
     - Test cache storage and retrieval
     - _Requirements: 5.2, 5.3, 5.4, 5.5_
 
-- [ ] 9. Implement integration layer — DataHub writer
-  - [ ] 9.1 Implement DataHub Agent Context Kit writer for governance write-back
+- [x] 9. Implement integration layer — DataHub writer
+  - [x] 9.1 Implement DataHub Agent Context Kit writer for governance write-back
     - Create `cascade/integrations/datahub_writer.py` with `DataHubWriter` class
     - Use the DataHub Agent Context Kit (`acryl-datahub`) for all write operations
     - Implement `add_deprecation_tag()` using DataHub SDK's `add_tags`
@@ -145,11 +145,11 @@ This plan implements the Cascade MCP server as a Python project using FastMCP. T
     - Mock DataHub SDK calls
     - _Requirements: 6.5_
 
-- [ ] 10. Checkpoint - Ensure all tests pass
+- [x] 10. Checkpoint - Ensure all tests pass
   - Ensure all tests pass, ask the user if questions arise.
 
-- [ ] 11. Implement core engine — Incident Simulator
-  - [ ] 11.1 Implement incident pattern simulation
+- [x] 11. Implement core engine — Incident Simulator
+  - [x] 11.1 Implement incident pattern simulation
     - Create `cascade/core/simulator.py` with `IncidentSimulator` class
     - Define pre-built patterns: `snowflake_schema_change` and `cloudflare_permission_change` as `IncidentPattern` dataclass instances
     - Implement `simulate()`: search DataHub for matching dataset if none provided, construct synthetic SchemaChange, run through Impact Analyzer
@@ -163,8 +163,8 @@ This plan implements the Cascade MCP server as a Python project using FastMCP. T
     - Test handling of no-matching-dataset scenario
     - _Requirements: 7.2, 7.5_
 
-- [ ] 12. Implement MCP server — Tool layer
-  - [ ] 12.1 Implement FastMCP server with all five tools
+- [x] 12. Implement MCP server — Tool layer
+  - [x] 12.1 Implement FastMCP server with all five tools
     - Create `cascade/server.py` as the entry point using FastMCP
     - Implement primary `analyze` tool: accepts free-text natural language goal, delegates to `AgentLoop.run()`, returns narrative + governance actions taken
     - Implement `analyze_schema_change` tool: quick summary (parse → lineage → analyze → return summary)
@@ -184,9 +184,9 @@ This plan implements the Cascade MCP server as a Python project using FastMCP. T
     - Test invalid input parameter handling
     - _Requirements: 8.1, 8.3, 8.4, 11.4_
 
-- [ ] 13. Implement Agent Loop — Autonomous orchestrator
+- [x] 13. Implement Agent Loop — Autonomous orchestrator
 
-  - [ ] 13.1 Implement AgentLoop in cascade/agent.py
+  - [x] 13.1 Implement AgentLoop in cascade/agent.py
     - Create `cascade/agent.py` with `AgentLoop` class and `AgentResponse` dataclass
     - Implement `_extract_intent(goal)`: regex + heuristic extraction of dataset_hint, column_name, change_type from natural language goal; optionally call LLM for ambiguous goals
     - Implement `run(goal)` pipeline: extract intent → search DataHub if no URN found → parse → lineage → per-consumer analysis → latency → report
@@ -206,9 +206,9 @@ This plan implements the Cascade MCP server as a Python project using FastMCP. T
     - Verify narrative always contains: break description, silence classification, detection latency, and governance actions section
     - **Validates: Requirements 11.5**
 
-- [ ] 14. Implement fixtures subsystem and Demo Mode
+- [x] 14. Implement fixtures subsystem and Demo Mode
 
-  - [ ] 14.1 Create FixtureLoader integration module
+  - [x] 14.1 Create FixtureLoader integration module
     - Create `cascade/integrations/fixture_loader.py` with `FixtureLoader` class implementing the same interface as `DataHubReader`
     - Implement all five methods: `get_downstream_lineage`, `get_schema_fields`, `get_queries`, `get_entity_details`, `search_datasets`
     - Load fixture JSON files from `cascade/fixtures/{category}/{normalized_key}.json`
@@ -216,7 +216,7 @@ This plan implements the Cascade MCP server as a Python project using FastMCP. T
     - Raise `FixtureNotFoundError` with helpful message when a fixture file is missing
     - _Requirements: 12.1_
 
-  - [ ] 14.2 Create fixture JSON files for all five demo scenarios
+  - [x] 14.2 Create fixture JSON files for all five demo scenarios
     - Create `cascade/fixtures/` directory structure: `lineage/`, `schema_fields/`, `queries/`, `entity_details/`, `search/`
     - Write fixture JSON files for all five scenarios from the showcase-ecommerce datapack:
       - Scenario 1: `snowflake.ecommerce.order_items` dataset — `unit_price` column drop (SILENT_CORRUPTION chain across dbt model `order_revenue_daily` → Looker revenue dashboard → PowerBI sales report)
@@ -238,14 +238,14 @@ This plan implements the Cascade MCP server as a Python project using FastMCP. T
     - Set `CASCADE_DEMO_MODE=true`, invoke analysis, assert `DataHubReader` HTTP client and `LLMClient` receive zero calls
     - **Validates: Requirements 12.1, 12.2**
 
-- [ ] 15. Implement Docker Compose and local execution environment
-  - [ ] 15.1 Create Dockerfile for Cascade
+- [x] 15. Implement Docker Compose and local execution environment
+  - [x] 15.1 Create Dockerfile for Cascade
     - Create `Dockerfile` with Python 3.11+ base image
     - Install dependencies from `pyproject.toml`
     - Set entry point to `python -m cascade.server`
     - _Requirements: 9.1, 9.2_
 
-  - [ ] 15.2 Create Docker Compose configuration
+  - [x] 15.2 Create Docker Compose configuration
     - Create `docker-compose.yml` that starts DataHub (using official quickstart images) and Cascade together
     - Include DataHub GMS, frontend, and required backing services (MySQL/Postgres, Elasticsearch, Kafka)
     - Configure Cascade service with environment variables for DataHub connection
@@ -254,14 +254,14 @@ This plan implements the Cascade MCP server as a Python project using FastMCP. T
     - Add a data-loader init container or startup script to load sample datapacks using `datahub datapack load showcase-ecommerce`
     - _Requirements: 9.1, 9.2, 9.3, 12.5_
 
-  - [ ] 15.3 Create startup and data-loading scripts
+  - [x] 15.3 Create startup and data-loading scripts
     - Create `scripts/load_sample_data.py` to load DataHub sample datapacks on first run by invoking `datahub datapack load showcase-ecommerce` via subprocess (not via the DataHub Python SDK directly)
     - Create `scripts/wait_for_datahub.sh` to health-check DataHub before Cascade starts
     - Ensure no manual intervention required for first-time setup
     - _Requirements: 9.3, 10.4_
 
-- [ ] 16. Create demo examples and MCP client configuration
-  - [ ] 16.1 Create pre-generated example outputs and MCP client config
+- [x] 16. Create demo examples and MCP client configuration
+  - [x] 16.1 Create pre-generated example outputs and MCP client config
     - Create `examples/` directory with five pre-generated output files from real DataHub + LLM runs:
       - `examples/column_drop_high_connectivity.md` — narrative + report for Scenario 1
       - `examples/type_change_revenue_pipeline.md` — narrative + report for Scenario 2
@@ -272,7 +272,7 @@ This plan implements the Cascade MCP server as a Python project using FastMCP. T
     - Create `.env.example` with all supported environment variables including `CASCADE_DEMO_MODE`
     - _Requirements: 9.4, 10.4, 12.5_
 
-- [ ] 17. Final checkpoint - Ensure all tests pass and project runs end-to-end
+- [x] 17. Final checkpoint - Ensure all tests pass and project runs end-to-end
   - Ensure all tests pass, ask the user if questions arise.
 
 ## Notes

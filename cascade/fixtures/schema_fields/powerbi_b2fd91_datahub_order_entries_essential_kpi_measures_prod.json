@@ -1,0 +1,30 @@
+[
+  {
+    "name": "Value",
+    "type": "NUMBER(18,4)",
+    "nullable": true,
+    "description": "Measure value",
+    "glossary_terms": []
+  },
+  {
+    "name": "Total Revenue",
+    "type": "NUMBER(18,4)",
+    "nullable": true,
+    "description": "Pre-aggregated revenue measure",
+    "glossary_terms": []
+  },
+  {
+    "name": "Total Orders",
+    "type": "NUMBER",
+    "nullable": true,
+    "description": "Pre-aggregated order count measure",
+    "glossary_terms": []
+  },
+  {
+    "name": "Average Order Value",
+    "type": "NUMBER(18,4)",
+    "nullable": true,
+    "description": "Pre-aggregated AOV measure",
+    "glossary_terms": []
+  }
+]

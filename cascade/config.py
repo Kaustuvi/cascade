@@ -57,6 +57,11 @@ class CascadeConfig:
         cache_ttl:       In-memory report cache TTL in seconds (default 3600).
         demo_mode:       When ``True``, fixture files replace live DataHub and
                          LLM calls so the agent runs with zero external deps.
+        cascade_public_url:
+                         Externally reachable base URL of the Cascade web UI.
+                         Used to build the report links that are written into
+                         DataHub, so it must be a hostname DataHub users can
+                         actually reach.
     """
 
     datahub_gms_url: str = field(
@@ -79,6 +84,9 @@ class CascadeConfig:
     )
     demo_mode: bool = field(
         default_factory=lambda: _bool_env("CASCADE_DEMO_MODE", False)
+    )
+    cascade_public_url: str = field(
+        default_factory=lambda: os.getenv("CASCADE_PUBLIC_URL", "http://localhost:8501")
     )
 
 
@@ -113,22 +121,32 @@ def build_reader(
 
 
 def build_llm_client(config: CascadeConfig) -> "LLMClientOrNone":
-    """Factory that returns the appropriate LLM client (or ``None``).
+    """Factory that returns the appropriate LLM client (or None).
 
-    * ``demo_mode=True``  → always returns ``None``, which causes the
-      :class:`~cascade.core.analyzer.ImpactAnalyzer` to use the rule-based
-      fallback regardless of any LLM credentials present in the environment.
-    * ``demo_mode=False`` → reads ``CASCADE_LLM_PROVIDER``, ``CASCADE_LLM_MODEL``,
-      and ``CASCADE_LLM_API_KEY`` from *config* and returns a configured
-      :class:`~cascade.integrations.llm_client.LLMClient`, or ``None`` if no
-      provider is configured (triggering rule-based fallback).
+    Returns an LLM client whenever credentials are configured, regardless
+    of demo mode. If no provider is configured, returns None (triggering
+    rule-based fallback in the analyzer).
     """
-    if config.demo_mode:
-        # Requirement 12.2: demo mode always forces rule-based; never call LLM.
+    if not config.llm_provider:
         return None
 
+    from cascade.integrations.llm_client import LLMClient  # noqa: PLC0415
+
+    return LLMClient(
+        provider=config.llm_provider,
+        model=config.llm_model,
+        api_key=config.llm_api_key,
+    )
+
+
+def build_narrative_llm_client(config: CascadeConfig):
+    """Build an LLM client for narrative generation ONLY.
+
+    Unlike build_llm_client(), this ignores demo_mode — it creates a client
+    whenever LLM credentials are available, because we want conversational
+    narratives even in demo mode (only impact analysis is rule-based in demo).
+    """
     if not config.llm_provider:
-        # No provider configured → rule-based fallback (Requirement 9.5).
         return None
 
     from cascade.integrations.llm_client import LLMClient  # noqa: PLC0415

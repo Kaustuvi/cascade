@@ -1,0 +1,7 @@
+[
+  {
+    "query_text": "INSERT INTO analytics.order_details_replica SELECT order_id, order_date, order_total, customer_id, cust_email, unit_price, quantity FROM analytics.order_details o JOIN analytics.customers c ON o.customer_id = c.customer_id",
+    "query_type": "insert",
+    "last_run": "2026-07-26T05:00:00Z"
+  }
+]

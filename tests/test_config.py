@@ -195,11 +195,32 @@ class TestBuildReader:
 # ---------------------------------------------------------------------------
 
 class TestBuildLlmClient:
-    """build_llm_client returns None in demo mode and when no provider is set."""
+    """build_llm_client returns a client whenever credentials are configured.
 
-    def test_demo_mode_returns_none(self):
-        from cascade.config import CascadeConfig, build_llm_client
+    Demo mode swaps the *metadata source* for fixtures; it does not disable the
+    LLM. Reasoning quality should not depend on whether DataHub is reachable.
+    """
+
+    def test_demo_mode_still_returns_client(self):
+        """Demo mode must not suppress the LLM — fixtures replace DataHub, not reasoning."""
+        from cascade.config import CascadeConfig
+
         cfg = CascadeConfig(demo_mode=True, llm_provider="openai", llm_api_key="sk-key")
+        client_cls = MagicMock(return_value=MagicMock())
+
+        with patch.dict("sys.modules", {"cascade.integrations.llm_client": MagicMock(LLMClient=client_cls)}):
+            import importlib
+            import cascade.config as cfg_mod
+            importlib.reload(cfg_mod)
+            result = cfg_mod.build_llm_client(cfg)
+
+        client_cls.assert_called_once()
+        assert result is not None
+
+    def test_demo_mode_without_provider_returns_none(self):
+        """With no provider configured, demo mode falls back to rule-based analysis."""
+        from cascade.config import CascadeConfig, build_llm_client
+        cfg = CascadeConfig(demo_mode=True, llm_provider=None)
         assert build_llm_client(cfg) is None
 
     def test_no_provider_returns_none(self):

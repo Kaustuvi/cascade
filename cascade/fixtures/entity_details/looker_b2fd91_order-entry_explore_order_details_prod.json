@@ -1,0 +1,14 @@
+{
+  "urn": "urn:li:dataset:(urn:li:dataPlatform:looker,b2fd91.order-entry.explore.order_details,PROD)",
+  "name": "Order Details",
+  "type": "dataset",
+  "platform": "looker",
+  "owners": [
+    "urn:li:corpuser:analytics_team"
+  ],
+  "tags": [],
+  "glossary_terms": [],
+  "assertions": [],
+  "has_freshness_sla": false,
+  "active_viewers": true
+}

@@ -1,0 +1,62 @@
+[
+  {
+    "urn": "urn:li:dataset:(urn:li:dataPlatform:looker,b2fd91.order-entry.explore.order_details,PROD)",
+    "name": "Order Details",
+    "type": "dataset",
+    "platform": "looker",
+    "depth": 1,
+    "owners": [
+      "urn:li:corpuser:analytics_team"
+    ]
+  },
+  {
+    "urn": "urn:li:dataset:(urn:li:dataPlatform:dbt,b2fd91.ORDER_ENTRY_DB.analytics.order_history,PROD)",
+    "name": "order_history",
+    "type": "dataset",
+    "platform": "dbt",
+    "depth": 1,
+    "owners": [
+      "urn:li:corpuser:analytics_team"
+    ]
+  },
+  {
+    "urn": "urn:li:dataset:(urn:li:dataPlatform:powerbi,b2fd91.datahub_order_entries.ORDER_DETAILS,PROD)",
+    "name": "ORDER_DETAILS",
+    "type": "dataset",
+    "platform": "powerbi",
+    "depth": 1,
+    "owners": [
+      "urn:li:corpuser:sales_ops"
+    ]
+  },
+  {
+    "urn": "urn:li:dataset:(urn:li:dataPlatform:snowflake,b2fd91.order_entry_db.analytics.order_details_replica,PROD)",
+    "name": "order_details_replica",
+    "type": "dataset",
+    "platform": "snowflake",
+    "depth": 1,
+    "owners": [
+      "urn:li:corpuser:data_eng"
+    ]
+  },
+  {
+    "urn": "urn:li:dataset:(urn:li:dataPlatform:powerbi,b2fd91.datahub_order_entries.Essential_KPI_Measures,PROD)",
+    "name": "Essential KPI Measures",
+    "type": "dataset",
+    "platform": "powerbi",
+    "depth": 2,
+    "owners": [
+      "urn:li:corpuser:finance_team"
+    ]
+  },
+  {
+    "urn": "urn:li:dashboard:(looker,b2fd91.dashboards.53)",
+    "name": "Order Entry Dashboard",
+    "type": "dashboard",
+    "platform": "looker",
+    "depth": 2,
+    "owners": [
+      "urn:li:corpuser:finance_team"
+    ]
+  }
+]

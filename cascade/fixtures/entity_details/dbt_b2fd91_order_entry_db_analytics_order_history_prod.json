@@ -1,0 +1,16 @@
+{
+  "urn": "urn:li:dataset:(urn:li:dataPlatform:dbt,b2fd91.ORDER_ENTRY_DB.analytics.order_history,PROD)",
+  "name": "order_history",
+  "type": "dataset",
+  "platform": "dbt",
+  "owners": [
+    "urn:li:corpuser:analytics_team"
+  ],
+  "tags": [],
+  "glossary_terms": [],
+  "assertions": [
+    "urn:li:assertion:order_history_freshness"
+  ],
+  "has_freshness_sla": true,
+  "active_viewers": false
+}

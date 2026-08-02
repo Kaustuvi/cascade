@@ -1,0 +1,83 @@
+[
+  {
+    "name": "order_id",
+    "type": "NUMBER",
+    "nullable": false,
+    "description": "Unique order identifier",
+    "glossary_terms": []
+  },
+  {
+    "name": "order_date",
+    "type": "DATE",
+    "nullable": false,
+    "description": "Date the order was placed",
+    "glossary_terms": []
+  },
+  {
+    "name": "order_total",
+    "type": "NUMBER(12,2)",
+    "nullable": false,
+    "description": "Order grand total in USD",
+    "glossary_terms": [
+      "urn:li:glossaryTerm:Revenue"
+    ]
+  },
+  {
+    "name": "customer_id",
+    "type": "NUMBER",
+    "nullable": false,
+    "description": "FK to customers",
+    "glossary_terms": []
+  },
+  {
+    "name": "cust_email",
+    "type": "VARCHAR(255)",
+    "nullable": true,
+    "description": "Customer email address",
+    "glossary_terms": [
+      "urn:li:glossaryTerm:PII"
+    ]
+  },
+  {
+    "name": "cust_first_name",
+    "type": "VARCHAR(100)",
+    "nullable": true,
+    "description": "Customer first name",
+    "glossary_terms": []
+  },
+  {
+    "name": "cust_last_name",
+    "type": "VARCHAR(100)",
+    "nullable": true,
+    "description": "Customer last name",
+    "glossary_terms": []
+  },
+  {
+    "name": "unit_price",
+    "type": "NUMBER(10,2)",
+    "nullable": false,
+    "description": "Price per unit at time of order",
+    "glossary_terms": []
+  },
+  {
+    "name": "quantity",
+    "type": "NUMBER",
+    "nullable": false,
+    "description": "Units ordered on the line",
+    "glossary_terms": []
+  },
+  {
+    "name": "line_total",
+    "type": "NUMBER(12,2)",
+    "nullable": false,
+    "description": "unit_price * quantity",
+    "glossary_terms": []
+  },
+  {
+    "name": "order_status",
+    "type": "VARCHAR(50)",
+    "nullable": false,
+    "description": "Order fulfilment status",
+    "glossary_terms": []
+  }
+]

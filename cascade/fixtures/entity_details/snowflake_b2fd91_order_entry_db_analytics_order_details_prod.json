@@ -1,0 +1,16 @@
+{
+  "urn": "urn:li:dataset:(urn:li:dataPlatform:snowflake,b2fd91.order_entry_db.analytics.order_details,PROD)",
+  "name": "order_details",
+  "type": "dataset",
+  "platform": "snowflake",
+  "owners": [
+    "urn:li:corpuser:data_eng"
+  ],
+  "tags": [],
+  "glossary_terms": [
+    "urn:li:glossaryTerm:Revenue"
+  ],
+  "assertions": [],
+  "has_freshness_sla": true,
+  "active_viewers": false
+}

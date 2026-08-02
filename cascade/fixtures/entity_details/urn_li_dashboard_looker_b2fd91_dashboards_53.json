@@ -1,0 +1,14 @@
+{
+  "urn": "urn:li:dashboard:(looker,b2fd91.dashboards.53)",
+  "name": "Order Entry Dashboard",
+  "type": "dashboard",
+  "platform": "looker",
+  "owners": [
+    "urn:li:corpuser:finance_team"
+  ],
+  "tags": [],
+  "glossary_terms": [],
+  "assertions": [],
+  "has_freshness_sla": false,
+  "active_viewers": true
+}

@@ -1,0 +1,16 @@
+services:
+  # ---------------------------------------------------------------
+  # Cascade MCP Server
+  # ---------------------------------------------------------------
+  cascade:
+    build: .
+    environment:
+      - DATAHUB_GMS_URL=http://host.docker.internal:8080
+      - CASCADE_LLM_PROVIDER=${CASCADE_LLM_PROVIDER:-}
+      - CASCADE_LLM_MODEL=${CASCADE_LLM_MODEL:-}
+      - CASCADE_LLM_API_KEY=${CASCADE_LLM_API_KEY:-}
+      - CASCADE_MAX_DEPTH=${CASCADE_MAX_DEPTH:-5}
+      - CASCADE_DEMO_MODE=${CASCADE_DEMO_MODE:-false}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    stdin_open: true

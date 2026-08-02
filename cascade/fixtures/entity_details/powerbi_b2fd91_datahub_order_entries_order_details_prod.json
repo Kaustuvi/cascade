@@ -1,0 +1,14 @@
+{
+  "urn": "urn:li:dataset:(urn:li:dataPlatform:powerbi,b2fd91.datahub_order_entries.ORDER_DETAILS,PROD)",
+  "name": "ORDER_DETAILS",
+  "type": "dataset",
+  "platform": "powerbi",
+  "owners": [
+    "urn:li:corpuser:sales_ops"
+  ],
+  "tags": [],
+  "glossary_terms": [],
+  "assertions": [],
+  "has_freshness_sla": false,
+  "active_viewers": false
+}

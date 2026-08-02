@@ -1,0 +1,291 @@
+"""Writes governance artifacts back to DataHub using the REST API directly.
+
+Uses DataHub's /aspects?action=ingestProposal endpoint to write metadata
+without depending on SDK class compatibility.
+
+Requirements: 6.1, 6.2, 6.3, 6.4, 6.5, 10.2
+"""
+from __future__ import annotations
+
+import json
+import logging
+import time
+
+import httpx
+
+from cascade.models.schemas import FailureReport
+
+logger = logging.getLogger(__name__)
+
+
+class DataHubWriter:
+    """Writes governance artifacts back to DataHub via REST API."""
+
+    def __init__(
+        self,
+        gms_url: str = "http://localhost:8080",
+        public_url: str = "http://localhost:8501",
+    ):
+        self.gms_url = gms_url.rstrip("/")
+        self.public_url = public_url.rstrip("/")
+
+    async def add_deprecation_tag(self, dataset_urn: str, column_name: str, reason: str) -> bool:
+        """Add a deprecation tag to a specific column AND the dataset.
+
+        Writes three MCPs:
+        1. Create the tag entity if it doesn't exist.
+        2. Apply the tag at dataset level (visible on the header / in search).
+        3. Apply the tag at column level via editableSchemaMetadata (visible on
+           the Schema tab next to the field name).
+
+        Requirements: 6.1
+        """
+        try:
+            tag_urn = "urn:li:tag:cascade-deprecated"
+            url = f"{self.gms_url}/aspects?action=ingestProposal"
+
+            # 1. Ensure the tag entity exists
+            tag_mcp = {
+                "entityUrn": tag_urn,
+                "entityType": "tag",
+                "aspectName": "tagProperties",
+                "aspect": {
+                    "value": json.dumps({
+                        "name": "cascade-deprecated",
+                        "description": reason,
+                    }),
+                    "contentType": "application/json",
+                },
+                "changeType": "UPSERT",
+            }
+
+            # 2. Dataset-level tag (discovery signal)
+            dataset_tags_mcp = {
+                "entityUrn": dataset_urn,
+                "entityType": "dataset",
+                "aspectName": "globalTags",
+                "aspect": {
+                    "value": json.dumps({
+                        "tags": [{"tag": tag_urn}]
+                    }),
+                    "contentType": "application/json",
+                },
+                "changeType": "UPSERT",
+            }
+
+            # 3. Column-level tag via editableSchemaMetadata (precision signal)
+            column_tag_mcp = {
+                "entityUrn": dataset_urn,
+                "entityType": "dataset",
+                "aspectName": "editableSchemaMetadata",
+                "aspect": {
+                    "value": json.dumps({
+                        "editableSchemaFieldInfo": [
+                            {
+                                "fieldPath": column_name,
+                                "globalTags": {
+                                    "tags": [{"tag": tag_urn}]
+                                },
+                            }
+                        ]
+                    }),
+                    "contentType": "application/json",
+                },
+                "changeType": "UPSERT",
+            }
+
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                resp = await client.post(url, json={"proposal": tag_mcp})
+                resp.raise_for_status()
+                resp = await client.post(url, json={"proposal": dataset_tags_mcp})
+                resp.raise_for_status()
+                resp = await client.post(url, json={"proposal": column_tag_mcp})
+                resp.raise_for_status()
+
+            logger.info(f"Added deprecation tag to {dataset_urn}.{column_name}: {reason}")
+            return True
+        except Exception as e:
+            logger.error(f"Failed to add deprecation tag to {dataset_urn}.{column_name}: {e}")
+            return False
+
+    async def update_description(self, dataset_urn: str, description_addition: str) -> bool:
+        """Append an impact warning to the dataset's editable description.
+
+        Uses the REST ingestProposal endpoint which reliably writes to the exact
+        URN specified. Reads current description first to append rather than replace.
+        """
+        try:
+            warning = f"[CASCADE IMPACT WARNING] {description_addition}"
+
+            # DataHub treats e.g. a dbt model and its Snowflake table as siblings
+            # of one logical dataset. The UI renders documentation from the
+            # *primary* sibling only, so writing to just the requested URN can
+            # store the description without ever displaying it. Write to all.
+            targets = [dataset_urn] + await self._get_siblings(dataset_urn)
+
+            url = f"{self.gms_url}/aspects?action=ingestProposal"
+            written: list[str] = []
+
+            for target in targets:
+                # Read each target's OWN description — siblings hold different
+                # text, so reusing one body would clobber the others.
+                current_desc = await self._read_description(target)
+
+                if "[CASCADE IMPACT WARNING]" in current_desc:
+                    continue  # already warned; idempotent
+
+                new_desc = (
+                    f"{current_desc.rstrip()}\n\n{warning}"
+                    if current_desc.strip()
+                    else warning
+                )
+
+                mcp = {
+                    "entityUrn": target,
+                    "entityType": "dataset",
+                    "aspectName": "editableDatasetProperties",
+                    "aspect": {
+                        "value": json.dumps({"description": new_desc}),
+                        "contentType": "application/json",
+                    },
+                    "changeType": "UPSERT",
+                }
+                async with httpx.AsyncClient(timeout=30.0) as client:
+                    resp = await client.post(url, json={"proposal": mcp})
+                    resp.raise_for_status()
+                written.append(target)
+
+            if written:
+                logger.info(f"Updated description on {len(written)} entity/entities: {written}")
+            else:
+                logger.info(f"Description already carried a Cascade warning for {dataset_urn}")
+            return True
+        except Exception as e:
+            logger.error(f"Failed to update description for {dataset_urn}: {e}")
+            return False
+
+    async def _read_description(self, dataset_urn: str) -> str:
+        """Return the current editable description for a dataset, or ''."""
+        gql = "query($urn:String!){ dataset(urn:$urn){ editableProperties{ description } } }"
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                resp = await client.post(
+                    self.gms_url + "/api/graphql",
+                    json={"query": gql, "variables": {"urn": dataset_urn}},
+                )
+                if resp.status_code != 200:
+                    return ""
+                data = resp.json().get("data") or {}
+                props = ((data.get("dataset") or {}).get("editableProperties")) or {}
+                return props.get("description") or ""
+        except Exception:
+            return ""
+
+    async def _get_siblings(self, dataset_urn: str) -> list[str]:
+        """Return sibling URNs for a dataset, excluding the dataset itself.
+
+        DataHub links logically-identical datasets across platforms (a dbt model
+        and the warehouse table it materialises, for example) as siblings. Aspects
+        written to one sibling are not necessarily surfaced on the others.
+        """
+        gql = """
+        query siblings($urn: String!) {
+            dataset(urn: $urn) {
+                siblings { siblings { urn } }
+            }
+        }
+        """
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                resp = await client.post(
+                    self.gms_url + "/api/graphql",
+                    json={"query": gql, "variables": {"urn": dataset_urn}},
+                )
+                if resp.status_code != 200:
+                    return []
+                data = resp.json().get("data") or {}
+                sib = ((data.get("dataset") or {}).get("siblings")) or {}
+                return [
+                    s["urn"]
+                    for s in (sib.get("siblings") or [])
+                    if s.get("urn") and s["urn"] != dataset_urn
+                ]
+        except Exception as e:
+            logger.warning(f"Could not resolve siblings for {dataset_urn}: {e}")
+            return []
+
+    async def save_report_document(self, dataset_urn: str, report: FailureReport) -> bool:
+        """Save the impact report link via DataHub's addLink GraphQL mutation.
+
+        Uses the same mutation the DataHub UI uses when a user manually adds a
+        link. This appends to existing links rather than replacing them and
+        reflects in the UI immediately.
+        """
+        try:
+            report_url = f"{self.public_url}/report/{report.report_id}"
+            label = (
+                f"Cascade Impact Report ({report.summary.overall_risk.upper()}): "
+                f"{report.summary.silent_corruption_count} silent, "
+                f"{report.summary.assertion_failure_count} assertion, "
+                f"{report.summary.safe_count} safe of "
+                f"{report.total_consumers_analyzed} consumers"
+            )
+
+            mutation = {
+                "operationName": "addLink",
+                "variables": {
+                    "input": {
+                        "linkUrl": report_url,
+                        "label": label,
+                        "resourceUrn": dataset_urn,
+                    }
+                },
+                "query": "mutation addLink($input: AddLinkInput!) {\n  addLink(input: $input)\n}\n",
+            }
+
+            # addLink goes through the frontend GraphQL proxy (port 9002 by default)
+            # but also works on GMS directly at /api/graphql
+            graphql_url = self.gms_url + "/api/graphql"
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                resp = await client.post(graphql_url, json=mutation)
+                resp.raise_for_status()
+                data = resp.json()
+                if data.get("data", {}).get("addLink") is True:
+                    logger.info(f"Saved report link {report.report_id} for {dataset_urn}")
+                    return True
+                else:
+                    logger.warning(f"addLink returned unexpected response for {dataset_urn}: {data}")
+                    return False
+        except Exception as e:
+            logger.error(f"Failed to save report document for {dataset_urn}: {e}")
+            return False
+
+    async def add_glossary_term(self, dataset_urn: str, term: str) -> bool:
+        """Add a glossary term to a dataset."""
+        try:
+            term_urn = f"urn:li:glossaryTerm:{term}"
+            mcp = {
+                "entityUrn": dataset_urn,
+                "entityType": "dataset",
+                "aspectName": "glossaryTerms",
+                "aspect": {
+                    "value": json.dumps({
+                        "terms": [{"urn": term_urn}],
+                        "auditStamp": {
+                            "time": int(time.time() * 1000),
+                            "actor": "urn:li:corpuser:cascade-agent",
+                        },
+                    }),
+                    "contentType": "application/json",
+                },
+                "changeType": "UPSERT",
+            }
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                url = f"{self.gms_url}/aspects?action=ingestProposal"
+                resp = await client.post(url, json={"proposal": mcp})
+                resp.raise_for_status()
+            logger.info(f"Added glossary term '{term}' to {dataset_urn}")
+            return True
+        except Exception as e:
+            logger.error(f"Failed to add glossary term '{term}' to {dataset_urn}: {e}")
+            return False

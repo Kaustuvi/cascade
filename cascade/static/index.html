@@ -1,0 +1,643 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Cascade — Silent Failure Predictor</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        
+        :root {
+            --bg: #f8f6f3;
+            --surface: #ffffff;
+            --surface-hover: #fdfcfa;
+            --border: #e8e4de;
+            --text: #2d2a26;
+            --text-secondary: #6b6560;
+            --text-muted: #9e9790;
+            --accent: #5c6bc0;
+            --accent-light: #e8eaf6;
+            --critical: #d32f2f;
+            --critical-bg: #ffebee;
+            --high: #e64a19;
+            --high-bg: #fbe9e7;
+            --medium: #f57c00;
+            --medium-bg: #fff3e0;
+            --safe: #2e7d32;
+            --safe-bg: #e8f5e9;
+            --governance-bg: #f1f8e9;
+            --governance-border: #aed581;
+            --shadow-sm: 0 1px 3px rgba(0,0,0,0.04);
+            --shadow-md: 0 4px 12px rgba(0,0,0,0.06);
+            --radius: 12px;
+            --radius-sm: 8px;
+        }
+        
+        body {
+            font-family: 'Inter', -apple-system, sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            line-height: 1.6;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+        }
+        
+        /* Header */
+        .header {
+            background: var(--surface);
+            border-bottom: 1px solid var(--border);
+            padding: 16px 24px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            position: sticky;
+            top: 0;
+            z-index: 100;
+            box-shadow: var(--shadow-sm);
+        }
+        .header-left { display: flex; align-items: center; gap: 12px; }
+        .header-logo { font-size: 24px; }
+        .header-title { font-size: 20px; font-weight: 600; color: var(--text); }
+        .header-subtitle { font-size: 12px; color: var(--text-muted); font-weight: 400; }
+        .mode-badge {
+            font-size: 12px;
+            padding: 4px 12px;
+            border-radius: 20px;
+            font-weight: 500;
+        }
+        .mode-demo { background: var(--safe-bg); color: var(--safe); }
+        .mode-live { background: var(--accent-light); color: var(--accent); }
+        
+        /* Toggle switch */
+        .toggle-container {
+            position: relative;
+            display: inline-block;
+            width: 44px;
+            height: 24px;
+            cursor: pointer;
+        }
+        .toggle-container input { opacity: 0; width: 0; height: 0; }
+        .toggle-slider {
+            position: absolute;
+            top: 0; left: 0; right: 0; bottom: 0;
+            background: var(--safe);
+            border-radius: 24px;
+            transition: 0.3s;
+        }
+        .toggle-slider:before {
+            content: "";
+            position: absolute;
+            height: 18px; width: 18px;
+            left: 3px; bottom: 3px;
+            background: white;
+            border-radius: 50%;
+            transition: 0.3s;
+        }
+        .toggle-container input:checked + .toggle-slider { background: var(--accent); }
+        .toggle-container input:checked + .toggle-slider:before { transform: translateX(20px); }
+        
+        /* Main layout */
+        .main {
+            flex: 1;
+            display: flex;
+            max-width: 1000px;
+            width: 100%;
+            margin: 0 auto;
+            padding: 24px;
+            flex-direction: column;
+            gap: 16px;
+        }
+        
+        /* Chat messages */
+        .messages {
+            flex: 1;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+            padding-bottom: 100px;
+            align-items: stretch;
+        }
+        
+        .message {
+            display: flex;
+            gap: 12px;
+            animation: fadeIn 0.3s ease;
+            max-width: 85%;
+        }
+        .message-user {
+            align-self: flex-end;
+            flex-direction: row-reverse;
+        }
+        .message-agent {
+            align-self: flex-start;
+        }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+        
+        .message-avatar {
+            width: 32px;
+            height: 32px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 14px;
+            flex-shrink: 0;
+        }
+        .message-user .message-avatar {
+            display: none;
+        }
+        .avatar-user { background: var(--accent-light); }
+        .avatar-agent { background: #fff3e0; }
+        
+        .message-content {
+            flex: 1;
+            border-radius: var(--radius);
+            padding: 14px 18px;
+            box-shadow: var(--shadow-sm);
+        }
+        .message-agent .message-content {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 4px 16px 16px 16px;
+        }
+        .message-user .message-content {
+            background: var(--accent);
+            color: white;
+            border: none;
+            border-radius: 16px 4px 16px 16px;
+        }
+        .message-user .message-content p {
+            color: white;
+        }
+        
+        /* Risk badge */
+        .risk-badge {
+            display: inline-block;
+            padding: 4px 14px;
+            border-radius: 20px;
+            font-weight: 600;
+            font-size: 12px;
+            letter-spacing: 0.5px;
+            text-transform: uppercase;
+        }
+        .risk-critical { background: var(--critical); color: white; }
+        .risk-high { background: var(--high); color: white; }
+        .risk-medium { background: var(--medium); color: white; }
+        .risk-low { background: var(--safe); color: white; }
+        .risk-safe { background: var(--safe); color: white; }
+        
+        /* Metrics row */
+        .metrics {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 10px;
+            margin: 16px 0;
+        }
+        .metric-card {
+            background: var(--bg);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-sm);
+            padding: 12px;
+            text-align: center;
+        }
+        .metric-value { font-size: 24px; font-weight: 700; }
+        .metric-label { font-size: 11px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px; margin-top: 4px; }
+        
+        /* Impact cards */
+        .impact-card {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-sm);
+            padding: 14px 16px;
+            margin: 8px 0;
+            border-left: 4px solid var(--border);
+            transition: box-shadow 0.2s;
+        }
+        .impact-card:hover { box-shadow: var(--shadow-md); }
+        .impact-card.silent { border-left-color: var(--critical); background: var(--critical-bg); }
+        .impact-card.assertion { border-left-color: var(--medium); background: var(--medium-bg); }
+        .impact-card.safe { border-left-color: var(--safe); background: var(--safe-bg); }
+        .impact-name { font-weight: 600; font-size: 14px; }
+        .impact-meta { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+        .impact-explanation { font-size: 13px; color: var(--text-secondary); margin-top: 8px; line-height: 1.5; }
+        .impact-latency {
+            font-size: 12px;
+            margin-top: 8px;
+            padding: 6px 10px;
+            background: rgba(0,0,0,0.03);
+            border-radius: 6px;
+            color: var(--text-secondary);
+        }
+        
+        /* Governance actions */
+        .gov-section { margin-top: 16px; }
+        .gov-action {
+            background: var(--governance-bg);
+            border: 1px solid var(--governance-border);
+            border-radius: var(--radius-sm);
+            padding: 10px 14px;
+            margin: 6px 0;
+            font-size: 13px;
+            color: #33691e;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        
+        /* Section headers */
+        .section-title {
+            font-size: 11px;
+            font-weight: 600;
+            color: var(--text-muted);
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            margin: 20px 0 8px 0;
+            padding-bottom: 6px;
+            border-bottom: 1px solid var(--border);
+        }
+        
+        /* Recommendation */
+        .recommendation {
+            font-size: 14px;
+            font-style: italic;
+            color: var(--text-secondary);
+            margin: 8px 0 16px 0;
+        }
+        
+        /* Input area */
+        .input-area {
+            position: fixed;
+            bottom: 0;
+            left: 0;
+            right: 0;
+            background: var(--surface);
+            border-top: 1px solid var(--border);
+            padding: 16px 24px;
+            box-shadow: 0 -2px 8px rgba(0,0,0,0.04);
+        }
+        .input-container {
+            max-width: 1000px;
+            margin: 0 auto;
+            display: flex;
+            gap: 10px;
+        }
+        .input-field {
+            flex: 1;
+            padding: 12px 18px;
+            border: 1px solid var(--border);
+            border-radius: 24px;
+            font-size: 14px;
+            font-family: inherit;
+            background: var(--bg);
+            outline: none;
+            transition: border-color 0.2s;
+        }
+        .input-field:focus { border-color: var(--accent); }
+        .input-field::placeholder { color: var(--text-muted); }
+        .send-btn {
+            padding: 12px 20px;
+            background: var(--accent);
+            color: white;
+            border: none;
+            border-radius: 24px;
+            font-size: 14px;
+            font-weight: 500;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+        .send-btn:hover { background: #3f51b5; }
+        .send-btn:disabled { background: #c5c0b8; cursor: not-allowed; }
+        .input-field:disabled {
+            background: #f0ede8;
+            color: var(--text-muted);
+            cursor: not-allowed;
+        }
+        .example-btn:disabled {
+            opacity: 0.45;
+            cursor: not-allowed;
+        }
+        .example-btn:disabled:hover {
+            background: var(--bg);
+            border-color: var(--border);
+            color: var(--text-secondary);
+        }
+        
+        /* Loading spinner */
+        .loading {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 12px 0;
+            color: var(--text-muted);
+            font-size: 13px;
+        }
+        .spinner {
+            width: 18px; height: 18px;
+            border: 2px solid var(--border);
+            border-top-color: var(--accent);
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        
+        /* Examples */
+        .examples {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-top: 12px;
+        }
+        .example-btn {
+            padding: 8px 14px;
+            background: var(--bg);
+            border: 1px solid var(--border);
+            border-radius: 20px;
+            font-size: 12px;
+            color: var(--text-secondary);
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        .example-btn:hover { background: var(--accent-light); border-color: var(--accent); color: var(--accent); }
+    </style>
+</head>
+<body>
+    <!-- Header -->
+    <div class="header">
+        <div class="header-left">
+            <span class="header-logo">⚡</span>
+            <div>
+                <div class="header-title">Cascade</div>
+                <div class="header-subtitle">Silent Failure Predictor for Data Schema Changes</div>
+            </div>
+        </div>
+        <div style="display:flex;align-items:center;gap:12px;">
+            <label class="toggle-container" title="Switch between Demo and Live DataHub mode">
+                <input type="checkbox" id="modeToggle" onchange="toggleMode(this.checked)">
+                <span class="toggle-slider"></span>
+            </label>
+            <span class="mode-badge mode-demo" id="modeBadge">● Demo Mode</span>
+        </div>
+    </div>
+    
+    <!-- Messages -->
+    <div class="main">
+        <div class="messages" id="messages">
+            <!-- Welcome message -->
+            <div class="message message-agent">
+                <div class="message-avatar avatar-agent">⚡</div>
+                <div class="message-content">
+                    <p><strong>Hi! I'm Cascade.</strong></p>
+                    <p style="margin-top:8px; color: var(--text-secondary);">I predict how schema changes will silently break downstream consumers. Describe a proposed change and I'll analyze the full blast radius.</p>
+                    <div class="examples">
+                        <button class="example-btn" onclick="useExample(this)">Drop order_total from order_details</button>
+                        <button class="example-btn" onclick="useExample(this)">Change order_total to INTEGER in order_details</button>
+                        <button class="example-btn" onclick="useExample(this)">Make customer_id nullable in order_details</button>
+                        <button class="example-btn" onclick="useExample(this)">Rename cust_email to customer_email in order_details</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Input -->
+    <div class="input-area">
+        <div class="input-container">
+            <input type="text" class="input-field" id="goalInput" placeholder="Describe a schema change (e.g., 'drop order_total from order_details')" onkeydown="if(event.key==='Enter')sendMessage()">
+            <button class="send-btn" id="sendBtn" onclick="sendMessage()">Analyze</button>
+        </div>
+    </div>
+    
+    <script>
+        const messagesEl = document.getElementById('messages');
+        const inputEl = document.getElementById('goalInput');
+        const sendBtn = document.getElementById('sendBtn');
+        
+        function useExample(btn) {
+            inputEl.value = btn.textContent;
+            sendMessage();
+        }
+        
+        function addUserMessage(text) {
+            const html = `
+                <div class="message message-user">
+                    <div class="message-avatar avatar-user">👤</div>
+                    <div class="message-content"><p>${escapeHtml(text)}</p></div>
+                </div>`;
+            messagesEl.insertAdjacentHTML('beforeend', html);
+            scrollBottom();
+        }
+        
+        function addLoading() {
+            const html = `
+                <div class="message message-agent" id="loading">
+                    <div class="message-avatar avatar-agent">⚡</div>
+                    <div class="message-content">
+                        <div class="loading"><div class="spinner"></div>Analyzing downstream impact...</div>
+                    </div>
+                </div>`;
+            messagesEl.insertAdjacentHTML('beforeend', html);
+            scrollBottom();
+        }
+        
+        function removeLoading() {
+            const el = document.getElementById('loading');
+            if (el) el.remove();
+        }
+        
+        function renderResponse(data) {
+            const report = data.failure_report;
+            const actions = data.governance_actions_taken || [];
+            const summary = report.summary;
+            const predictions = report.predictions || [];
+            const steps = data.steps || [];
+            const narrative = data.narrative || "";
+            
+            let html = `<div class="message message-agent">
+                <div class="message-avatar avatar-agent">⚡</div>
+                <div class="message-content">`;
+            
+            // Conversational intro (first sentence/paragraph of narrative)
+            const firstPara = narrative.split('\n').find(l => l.trim().length > 20) || narrative.substring(0, 200);
+            if (firstPara) {
+                html += `<p style="margin-bottom:16px; font-size:14px; line-height:1.6;">${escapeHtml(firstPara)}</p>`;
+            }
+            
+            // Agent reasoning steps (collapsible)
+            if (steps.length > 0) {
+                html += `<details style="margin-bottom:16px; border:1px solid var(--border); border-radius:8px; padding:8px 12px;">
+                    <summary style="cursor:pointer; font-size:12px; font-weight:600; color:var(--text-muted); text-transform:uppercase; letter-spacing:0.5px;">Agent Reasoning (${steps.length} steps)</summary>
+                    <div style="margin-top:10px;">`;
+                steps.forEach(s => {
+                    const toolHtml = s.tool_call ? `<span style="background:#e3f2fd; color:#1565c0; padding:2px 6px; border-radius:4px; font-size:10px; margin-left:6px;">${escapeHtml(s.tool_call)}</span>` : '';
+                    html += `<div style="display:flex; gap:8px; padding:4px 0; font-size:12px; border-bottom:1px solid #f5f5f5;">
+                        <span style="color:var(--accent); font-weight:600; min-width:20px;">${s.step}.</span>
+                        <span style="color:var(--text-secondary);">${escapeHtml(s.description)}</span>
+                        ${toolHtml}
+                        <span style="color:var(--text-muted); margin-left:auto; text-align:right; font-size:11px;">${escapeHtml(s.result)}</span>
+                    </div>`;
+                });
+                html += `</div></details>`;
+            }
+            
+            // Risk badge + recommendation
+            html += `<span class="risk-badge risk-${summary.overall_risk}">${summary.overall_risk.toUpperCase()}</span>`;
+            html += `<p class="recommendation">${summary.recommendation}</p>`;
+            
+            // Metrics
+            html += `<div class="metrics">
+                <div class="metric-card"><div class="metric-value" style="color:var(--critical)">${summary.silent_corruption_count}</div><div class="metric-label">Silent</div></div>
+                <div class="metric-card"><div class="metric-value" style="color:var(--medium)">${summary.assertion_failure_count}</div><div class="metric-label">Assertion</div></div>
+                <div class="metric-card"><div class="metric-value" style="color:var(--safe)">${summary.safe_count}</div><div class="metric-label">Safe</div></div>
+                <div class="metric-card"><div class="metric-value" style="color:var(--accent)">${report.total_consumers_analyzed}</div><div class="metric-label">Total</div></div>
+            </div>`;
+            
+            // Predictions
+            if (predictions.length > 0) {
+                html += `<div class="section-title">Impact by Consumer</div>`;
+                predictions.forEach(p => {
+                    let css = 'safe';
+                    let icon = '🟢';
+                    if (p.classification === 'silent_corruption') { css = 'silent'; icon = '🔴'; }
+                    else if (p.classification === 'assertion_failure') { css = 'assertion'; icon = '🟡'; }
+                    
+                    let latencyHtml = '';
+                    if (p.detection_latency) {
+                        const dl = p.detection_latency;
+                        latencyHtml = `<div class="impact-latency">⏱️ Detection: <strong>${dl.category}</strong> (~${dl.estimated_hours}h) — ${dl.detection_mechanism}</div>`;
+                    }
+                    
+                    html += `<div class="impact-card ${css}">
+                        <div class="impact-name">${icon} ${p.consumer_name}</div>
+                        <div class="impact-meta">${p.consumer_type} · ${p.severity} severity</div>
+                        <div class="impact-explanation">${p.explanation}</div>
+                        ${latencyHtml}
+                    </div>`;
+                });
+            }
+            
+            // Governance
+            if (actions.length > 0) {
+                const labels = {
+                    'add_deprecation_tag': '📌 Added deprecation tag to column',
+                    'save_report_document': '📄 Saved impact report as DataHub document',
+                    'update_description': '📝 Updated dataset description with warning'
+                };
+                html += `<div class="section-title">Autonomous Governance Actions</div><div class="gov-section">`;
+                actions.forEach(a => {
+                    html += `<div class="gov-action">✓ ${labels[a] || a}</div>`;
+                });
+                html += `</div>`;
+            }
+            
+            // Full narrative (collapsible)
+            html += `<details style="margin-top:16px; border:1px solid var(--border); border-radius:8px; padding:8px 12px;">
+                <summary style="cursor:pointer; font-size:12px; font-weight:600; color:var(--text-muted);">📋 Full Narrative</summary>
+                <div style="margin-top:10px; font-size:13px; color:var(--text-secondary); white-space:pre-wrap; line-height:1.6;">${escapeHtml(narrative)}</div>
+            </details>`;
+            
+            html += `</div></div>`;
+            messagesEl.insertAdjacentHTML('beforeend', html);
+            scrollBottom();
+        }
+        
+        async function sendMessage() {
+            const goal = inputEl.value.trim();
+            if (!goal) return;
+            
+            inputEl.value = '';
+            setBusy(true);
+            
+            addUserMessage(goal);
+            addLoading();
+            
+            try {
+                const res = await fetch('/api/analyze', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({goal})
+                });
+                const data = await res.json();
+                removeLoading();
+                renderResponse(data);
+            } catch (err) {
+                removeLoading();
+                messagesEl.insertAdjacentHTML('beforeend', `
+                    <div class="message message-agent">
+                        <div class="message-avatar avatar-agent">⚡</div>
+                        <div class="message-content"><p style="color:var(--critical)">Error: ${err.message}</p></div>
+                    </div>`);
+            }
+            
+            setBusy(false);
+            inputEl.focus();
+        }
+        
+        function setBusy(busy) {
+            sendBtn.disabled = busy;
+            inputEl.disabled = busy;
+            sendBtn.textContent = busy ? 'Analyzing…' : 'Analyze';
+            inputEl.placeholder = busy
+                ? 'Analysis in progress…'
+                : "Describe a schema change (e.g., 'drop order_total from order_details')";
+            document.querySelectorAll('.example-btn').forEach(b => { b.disabled = busy; });
+        }
+        
+        function scrollBottom() {
+            window.scrollTo(0, document.body.scrollHeight);
+        }
+        
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+        
+        // Check mode on load
+        fetch('/api/health').then(r=>r.json()).then(d=>{
+            const badge = document.getElementById('modeBadge');
+            const toggle = document.getElementById('modeToggle');
+            if(d.demo_mode){ 
+                badge.className='mode-badge mode-demo'; 
+                badge.textContent='● Demo Mode';
+                toggle.checked = false;
+            } else { 
+                badge.className='mode-badge mode-live'; 
+                badge.textContent='● Live: ' + (d.gms_url || 'localhost:8080');
+                toggle.checked = true;
+            }
+        });
+        
+        async function toggleMode(isLive) {
+            const badge = document.getElementById('modeBadge');
+            const gmsUrl = isLive ? prompt('Enter DataHub GMS URL:', 'http://localhost:8080') : null;
+            
+            if (isLive && !gmsUrl) {
+                document.getElementById('modeToggle').checked = false;
+                return;
+            }
+            
+            try {
+                const res = await fetch('/api/set-mode', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({demo_mode: !isLive, gms_url: gmsUrl})
+                });
+                const data = await res.json();
+                if (data.demo_mode) {
+                    badge.className = 'mode-badge mode-demo';
+                    badge.textContent = '● Demo Mode';
+                } else {
+                    badge.className = 'mode-badge mode-live';
+                    badge.textContent = '● Live: ' + data.gms_url;
+                }
+            } catch (err) {
+                alert('Failed to switch mode: ' + err.message);
+                document.getElementById('modeToggle').checked = !isLive;
+            }
+        }
+    </script>
+</body>
+</html>

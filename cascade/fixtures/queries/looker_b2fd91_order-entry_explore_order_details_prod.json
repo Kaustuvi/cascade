@@ -1,0 +1,7 @@
+[
+  {
+    "query_text": "SELECT o.order_id, o.order_date, o.order_total, o.cust_email, o.order_status FROM analytics.order_details o JOIN analytics.customers c ON o.customer_id = c.customer_id WHERE o.order_status = 'COMPLETE'",
+    "query_type": "select",
+    "last_run": "2026-07-26T09:15:00Z"
+  }
+]

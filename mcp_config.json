@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "cascade": {
+      "command": "python",
+      "args": ["-m", "cascade"],
+      "env": {
+        "CASCADE_DEMO_MODE": "true"
+      }
+    }
+  }
+}

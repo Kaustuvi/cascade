@@ -1,0 +1,7 @@
+[
+  {
+    "query_text": "SELECT ORDER_ID, ORDER_DATE, ORDER_TOTAL, CUST_EMAIL FROM ORDER_DETAILS WHERE ORDER_DATE >= DATEADD(day, -30, CURRENT_DATE())",
+    "query_type": "select",
+    "last_run": "2026-07-25T18:30:00Z"
+  }
+]

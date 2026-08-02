@@ -1,0 +1,7 @@
+[
+  {
+    "query_text": "SELECT order_date, SUM(order_total) AS daily_revenue, COUNT(*) AS order_count FROM analytics.order_details GROUP BY order_date",
+    "query_type": "select",
+    "last_run": "2026-07-26T06:00:00Z"
+  }
+]

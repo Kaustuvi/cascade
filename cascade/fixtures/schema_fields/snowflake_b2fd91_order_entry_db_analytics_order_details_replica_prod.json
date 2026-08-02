@@ -1,0 +1,51 @@
+[
+  {
+    "name": "order_id",
+    "type": "NUMBER",
+    "nullable": false,
+    "description": null,
+    "glossary_terms": []
+  },
+  {
+    "name": "order_date",
+    "type": "DATE",
+    "nullable": false,
+    "description": null,
+    "glossary_terms": []
+  },
+  {
+    "name": "order_total",
+    "type": "NUMBER(12,2)",
+    "nullable": false,
+    "description": "Order grand total in USD",
+    "glossary_terms": []
+  },
+  {
+    "name": "customer_id",
+    "type": "NUMBER",
+    "nullable": false,
+    "description": null,
+    "glossary_terms": []
+  },
+  {
+    "name": "cust_email",
+    "type": "VARCHAR(255)",
+    "nullable": true,
+    "description": "Customer email address",
+    "glossary_terms": []
+  },
+  {
+    "name": "unit_price",
+    "type": "NUMBER(10,2)",
+    "nullable": false,
+    "description": null,
+    "glossary_terms": []
+  },
+  {
+    "name": "quantity",
+    "type": "NUMBER",
+    "nullable": false,
+    "description": null,
+    "glossary_terms": []
+  }
+]

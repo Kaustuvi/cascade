@@ -15,13 +15,12 @@ from __future__ import annotations
 from fastmcp import FastMCP
 
 from cascade.agent import AgentLoop
-from cascade.config import build_llm_client, build_reader, load_config
+from cascade.config import build_llm_client, build_reader, build_writer, load_config
 from cascade.core.analyzer import ConsumerContext, ImpactAnalyzer
 from cascade.core.latency import DetectionLatencyEstimator
 from cascade.core.parser import parse_schema_change
 from cascade.core.report import ReportGenerator
 from cascade.core.simulator import IncidentSimulator
-from cascade.integrations.datahub_writer import DataHubWriter
 
 # ---------------------------------------------------------------------------
 # FastMCP application
@@ -36,7 +35,7 @@ mcp = FastMCP("cascade", instructions="Silent Failure Predictor for Data Schema 
 config = load_config()
 reader = build_reader(config)
 llm_client = build_llm_client(config)
-writer = DataHubWriter(gms_url=config.datahub_gms_url)
+writer = build_writer(config)
 analyzer = ImpactAnalyzer(llm_client=llm_client)
 latency_estimator = DetectionLatencyEstimator()
 report_generator = ReportGenerator()

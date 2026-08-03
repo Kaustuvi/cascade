@@ -225,7 +225,10 @@ Keep the response concise (3-5 sentences max for greetings, more for capability 
             )
             consumers.append(ctx)
 
-        steps.append(AgentStep(step=4, action="get_metadata", description="Fetching schema + queries per consumer", result=f"Loaded metadata for {len(consumers)} consumers", tool_call="DataHub MCP → list_schema_fields, get_queries, get_entity"))
+        # get_queries and column lineage are not reachable through the MCP tool
+        # surface on DataHub Core, so the trace names both transports rather than
+        # implying everything came from MCP.
+        steps.append(AgentStep(step=4, action="get_metadata", description="Fetching schema + transformation logic per consumer", result=f"Loaded metadata for {len(consumers)} consumers", tool_call="DataHub MCP → list_schema_fields, get_entities; GraphQL → viewProperties.logic, fineGrainedLineages"))
 
         # Step 6: Run ImpactAnalyzer
         predictions = await self.analyzer.analyze_all(change, consumers)
@@ -288,7 +291,7 @@ Keep the response concise (3-5 sentences max for greetings, more for capability 
                 governance_actions_taken.append("save_report_document")
 
         if governance_actions_taken:
-            steps.append(AgentStep(step=7, action="write_governance", description="Auto-writing governance artifacts to DataHub", result=f"Wrote: {', '.join(governance_actions_taken)}", tool_call="DataHub SDK → " + ", ".join(governance_actions_taken)))
+            steps.append(AgentStep(step=7, action="write_governance", description="Auto-writing governance artifacts to DataHub", result=f"Wrote: {', '.join(governance_actions_taken)}", tool_call="DataHub MCP → add_tags, update_description; GraphQL → addLink"))
         else:
             steps.append(AgentStep(step=7, action="governance_decision", description="Governance decision", result="No automatic actions needed (risk manageable)", tool_call=None))
 

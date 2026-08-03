@@ -156,31 +156,37 @@ class TestBuildReader:
         fixture_loader_cls.assert_called_once_with()
         assert result is fixture_loader_mock
 
-    def test_live_mode_returns_datahub_reader(self):
-        from cascade.config import CascadeConfig, build_reader
+    def test_live_mode_returns_mcp_reader(self):
+        """Live mode must go through DataHub's MCP Server, not raw GraphQL."""
+        from cascade.config import CascadeConfig
 
         cfg = CascadeConfig(demo_mode=False, datahub_gms_url="http://dh:8080")
 
         reader_mock = MagicMock()
         reader_cls = MagicMock(return_value=reader_mock)
 
-        with patch.dict("sys.modules", {"cascade.integrations.datahub_reader": MagicMock(DataHubReader=reader_cls)}):
+        with patch.dict("sys.modules", {"cascade.integrations.datahub_mcp": MagicMock(DataHubMCPReader=reader_cls)}):
             import importlib
             import cascade.config as cfg_mod
             importlib.reload(cfg_mod)
             result = cfg_mod.build_reader(cfg)
 
-        reader_cls.assert_called_once_with(gms_url="http://dh:8080")
+        reader_cls.assert_called_once()
         assert result is reader_mock
 
-    def test_live_mode_passes_gms_url(self):
-        """The GMS URL from config must be forwarded to DataHubReader."""
+    def test_live_mode_passes_gms_url_token_and_depth(self):
+        """GMS URL, token and traversal depth must all reach the MCP reader."""
         from cascade.config import CascadeConfig
 
-        cfg = CascadeConfig(demo_mode=False, datahub_gms_url="http://custom:9999")
+        cfg = CascadeConfig(
+            demo_mode=False,
+            datahub_gms_url="http://custom:9999",
+            datahub_token="pat-123",
+            max_depth=7,
+        )
         reader_cls = MagicMock(return_value=MagicMock())
 
-        with patch.dict("sys.modules", {"cascade.integrations.datahub_reader": MagicMock(DataHubReader=reader_cls)}):
+        with patch.dict("sys.modules", {"cascade.integrations.datahub_mcp": MagicMock(DataHubMCPReader=reader_cls)}):
             import importlib
             import cascade.config as cfg_mod
             importlib.reload(cfg_mod)
@@ -188,6 +194,56 @@ class TestBuildReader:
 
         _, kwargs = reader_cls.call_args
         assert kwargs.get("gms_url") == "http://custom:9999"
+        assert kwargs.get("token") == "pat-123"
+        assert kwargs.get("max_hops") == 7
+
+
+# ---------------------------------------------------------------------------
+# build_writer()
+# ---------------------------------------------------------------------------
+
+class TestBuildWriter:
+    """build_writer always returns the MCP-backed writer — there is no switch."""
+
+    def test_returns_mcp_writer_with_config_values(self):
+        from cascade.config import CascadeConfig
+
+        cfg = CascadeConfig(
+            demo_mode=False,
+            datahub_gms_url="http://dh:8080",
+            cascade_public_url="http://cascade:8501",
+            datahub_token="pat-abc",
+        )
+        writer_mock = MagicMock()
+        writer_cls = MagicMock(return_value=writer_mock)
+
+        with patch.dict("sys.modules", {"cascade.integrations.datahub_mcp": MagicMock(DataHubMCPWriter=writer_cls)}):
+            import importlib
+            import cascade.config as cfg_mod
+            importlib.reload(cfg_mod)
+            result = cfg_mod.build_writer(cfg)
+
+        writer_cls.assert_called_once_with(
+            gms_url="http://dh:8080",
+            public_url="http://cascade:8501",
+            token="pat-abc",
+        )
+        assert result is writer_mock
+
+    def test_demo_mode_still_returns_mcp_writer(self):
+        """Demo mode swaps the metadata source, not the write path."""
+        from cascade.config import CascadeConfig
+
+        cfg = CascadeConfig(demo_mode=True)
+        writer_cls = MagicMock(return_value=MagicMock())
+
+        with patch.dict("sys.modules", {"cascade.integrations.datahub_mcp": MagicMock(DataHubMCPWriter=writer_cls)}):
+            import importlib
+            import cascade.config as cfg_mod
+            importlib.reload(cfg_mod)
+            cfg_mod.build_writer(cfg)
+
+        writer_cls.assert_called_once()
 
 
 # ---------------------------------------------------------------------------

@@ -16,12 +16,11 @@ from pydantic import BaseModel
 if not os.getenv("DATAHUB_GMS_URL"):
     os.environ["CASCADE_DEMO_MODE"] = "true"
 
-from cascade.config import load_config, build_reader, build_llm_client
+from cascade.config import load_config, build_reader, build_writer, build_llm_client
 from cascade.agent import AgentLoop
 from cascade.core.analyzer import ImpactAnalyzer
 from cascade.core.latency import DetectionLatencyEstimator
 from cascade.core.report import ReportGenerator
-from cascade.integrations.datahub_writer import DataHubWriter
 
 app = FastAPI(title="Cascade", description="Silent Failure Predictor")
 
@@ -42,7 +41,7 @@ def build_agent():
     analyzer = ImpactAnalyzer(llm_client=llm_client)
     latency_estimator = DetectionLatencyEstimator()
     report_generator = ReportGenerator()
-    writer = DataHubWriter(gms_url=config.datahub_gms_url, public_url=config.cascade_public_url)
+    writer = build_writer(config)
     return AgentLoop(reader, analyzer, latency_estimator, report_generator, writer, llm_client, narrative_llm_client=narrative_llm), config
 
 

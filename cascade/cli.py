@@ -15,14 +15,13 @@ import os
 import sys
 import time
 
-from cascade.config import load_config, build_reader, build_llm_client
+from cascade.config import load_config, build_reader, build_writer, build_llm_client
 from cascade.agent import AgentLoop
 from cascade.core.analyzer import ConsumerContext, ImpactAnalyzer
 from cascade.core.latency import DetectionLatencyEstimator
 from cascade.core.parser import parse_schema_change, schema_change_to_description
 from cascade.core.report import ReportGenerator
 from cascade.core.simulator import IncidentSimulator
-from cascade.integrations.datahub_writer import DataHubWriter
 from cascade.models.schemas import AgentResponse
 
 
@@ -215,7 +214,7 @@ def build_verbose_agent() -> VerboseAgentLoop:
     analyzer = ImpactAnalyzer(llm_client=llm_client)
     latency_estimator = DetectionLatencyEstimator()
     report_generator = ReportGenerator()
-    writer = DataHubWriter(gms_url=config.datahub_gms_url, public_url=config.cascade_public_url)
+    writer = build_writer(config)
 
     return VerboseAgentLoop(
         reader=reader,

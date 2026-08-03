@@ -35,13 +35,12 @@ from cascade.config import (  # noqa: E402
     build_llm_client,
     build_narrative_llm_client,
     build_reader,
+    build_writer,
     load_config,
 )
 from cascade.core.analyzer import ImpactAnalyzer  # noqa: E402
 from cascade.core.latency import DetectionLatencyEstimator  # noqa: E402
 from cascade.core.parser import schema_change_to_description  # noqa: E402
-from cascade.core.report import ReportGenerator  # noqa: E402
-from cascade.integrations.datahub_writer import DataHubWriter  # noqa: E402
 
 EXAMPLES_DIR = REPO_ROOT / "examples"
 
@@ -76,10 +75,7 @@ def _build_agent():
         ImpactAnalyzer(llm_client=llm_client),
         DetectionLatencyEstimator(),
         ReportGenerator(),
-        DataHubWriter(
-            gms_url=config.datahub_gms_url,
-            public_url=config.cascade_public_url,
-        ),
+        build_writer(config),
         llm_client,
         narrative_llm_client=narrative_llm,
     )

@@ -261,16 +261,31 @@ class DataHubWriter:
             return False
 
     async def add_glossary_term(self, dataset_urn: str, term: str) -> bool:
-        """Add a glossary term to a dataset."""
+        """Append a glossary term to a dataset, preserving existing terms.
+
+        The ``glossaryTerms`` aspect is written whole, so the existing terms must
+        be read back and re-sent. Sending only the new term silently destroys
+        whatever was already curated on the dataset.
+        """
         try:
-            term_urn = f"urn:li:glossaryTerm:{term}"
+            term_urn = (
+                term
+                if term.startswith("urn:li:glossaryTerm:")
+                else f"urn:li:glossaryTerm:{term}"
+            )
+            existing = await self._read_glossary_terms(dataset_urn)
+            if term_urn in existing:
+                logger.info(f"Glossary term '{term}' already on {dataset_urn}")
+                return True
+
+            terms = [{"urn": u} for u in existing] + [{"urn": term_urn}]
             mcp = {
                 "entityUrn": dataset_urn,
                 "entityType": "dataset",
                 "aspectName": "glossaryTerms",
                 "aspect": {
                     "value": json.dumps({
-                        "terms": [{"urn": term_urn}],
+                        "terms": terms,
                         "auditStamp": {
                             "time": int(time.time() * 1000),
                             "actor": "urn:li:corpuser:cascade-agent",
@@ -289,3 +304,25 @@ class DataHubWriter:
         except Exception as e:
             logger.error(f"Failed to add glossary term '{term}' to {dataset_urn}: {e}")
             return False
+
+    async def _read_glossary_terms(self, dataset_urn: str) -> list[str]:
+        """Return the glossary term URNs currently attached to a dataset."""
+        gql = "query($urn:String!){ dataset(urn:$urn){ glossaryTerms{ terms{ term{ urn } } } } }"
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                resp = await client.post(
+                    self.gms_url + "/api/graphql",
+                    json={"query": gql, "variables": {"urn": dataset_urn}},
+                )
+                if resp.status_code != 200:
+                    return []
+                data = resp.json().get("data") or {}
+                block = ((data.get("dataset") or {}).get("glossaryTerms")) or {}
+                return [
+                    t["term"]["urn"]
+                    for t in (block.get("terms") or [])
+                    if (t.get("term") or {}).get("urn")
+                ]
+        except Exception as e:
+            logger.warning(f"Could not read glossary terms for {dataset_urn}: {e}")
+            return []

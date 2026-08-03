@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     # These imports are only resolved at type-check time to avoid circular
     # imports at runtime (the modules reference config indirectly).
-    from cascade.integrations.datahub_reader import DataHubReader
+    from cascade.integrations.datahub_mcp import DataHubMCPReader, DataHubMCPWriter
     from cascade.integrations.fixture_loader import FixtureLoader
 
 
@@ -88,6 +88,9 @@ class CascadeConfig:
     cascade_public_url: str = field(
         default_factory=lambda: os.getenv("CASCADE_PUBLIC_URL", "http://localhost:8501")
     )
+    datahub_token: str | None = field(
+        default_factory=lambda: os.getenv("DATAHUB_GMS_TOKEN") or None
+    )
 
 
 def load_config() -> CascadeConfig:
@@ -97,27 +100,52 @@ def load_config() -> CascadeConfig:
 
 def build_reader(
     config: CascadeConfig,
-) -> "DataHubReader | FixtureLoader":
+) -> "DataHubMCPReader | FixtureLoader":
     """Factory that returns the appropriate metadata reader.
 
     * ``demo_mode=True``  → :class:`~cascade.integrations.fixture_loader.FixtureLoader`
       (reads pre-recorded JSON fixtures; no network calls).
-    * ``demo_mode=False`` → :class:`~cascade.integrations.datahub_reader.DataHubReader`
-      (connects to the live DataHub MCP server at *config.datahub_gms_url*).
+    * ``demo_mode=False`` → :class:`~cascade.integrations.datahub_mcp.DataHubMCPReader`
+      (drives DataHub's own MCP Server against *config.datahub_gms_url*).
+
+    There is deliberately no transport switch. Live mode always goes through
+    DataHub's MCP Server; the handful of aspects that server does not expose are
+    resolved internally by :class:`DataHubMCPReader`, not by the caller.
 
     The return type is declared as a union so callers can rely on the shared
     interface without importing both concrete classes at module level.
     """
     if config.demo_mode:
-        # Local import keeps the module importable even when datahub_reader's
-        # heavy dependencies (httpx, acryl-datahub) are not installed yet.
+        # Local import keeps the module importable even when the integration
+        # dependencies (httpx, acryl-datahub) are not installed yet.
         from cascade.integrations.fixture_loader import FixtureLoader  # noqa: PLC0415
 
         return FixtureLoader()
 
-    from cascade.integrations.datahub_reader import DataHubReader  # noqa: PLC0415
+    from cascade.integrations.datahub_mcp import DataHubMCPReader  # noqa: PLC0415
 
-    return DataHubReader(gms_url=config.datahub_gms_url)
+    return DataHubMCPReader(
+        gms_url=config.datahub_gms_url,
+        token=config.datahub_token,
+        max_hops=config.max_depth,
+    )
+
+
+def build_writer(config: CascadeConfig) -> "DataHubMCPWriter":
+    """Factory that returns the governance writer.
+
+    Always DataHub's MCP Server. Tag, description and glossary writes go through
+    MCP mutation tools; the report link goes through the ``addLink`` mutation,
+    which is a different artifact from MCP's ``save_document`` and is what
+    surfaces under the dataset's Documentation tab.
+    """
+    from cascade.integrations.datahub_mcp import DataHubMCPWriter  # noqa: PLC0415
+
+    return DataHubMCPWriter(
+        gms_url=config.datahub_gms_url,
+        public_url=config.cascade_public_url,
+        token=config.datahub_token,
+    )
 
 
 def build_llm_client(config: CascadeConfig) -> "LLMClientOrNone":

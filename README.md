@@ -27,7 +27,80 @@ Then it estimates **detection latency** — how long the wrong data sits there b
 notices — and, when the risk is high enough, **writes its findings back into DataHub** without
 being asked, so the next engineer to open that dataset inherits the warning.
 
+---
+
+## Submission at a glance
+
 Built for **[Build with DataHub: The Agent Hackathon](https://datahub.devpost.com/)**.
+
+| | |
+|---|---|
+| **What it is** | An autonomous agent that predicts which downstream consumers will *silently* produce wrong results after a schema change, estimates how long the wrong data will go unnoticed, and writes its findings back into DataHub unprompted |
+| **DataHub integration** | Two-way — reads lineage, schemas, transformation logic and column-level provenance via GraphQL; writes tags, descriptions, report links and glossary terms via REST and GraphQL mutations |
+| **Interfaces** | Web chat UI, terminal REPL, and an MCP server exposing 5 tools |
+| **License** | [Apache 2.0](LICENSE) |
+| **Tested against** | DataHub v1.5.0.6, `showcase-ecommerce` datapack, 34 real downstream consumers |
+| **Demo video** | _(add link before submitting)_ |
+| **Fastest way to try it** | [Option 1](#1-demo-mode--no-docker-no-datahub-no-api-key) below — about a minute, no Docker, no API key |
+| **Nothing to install?** | [`examples/`](examples/) holds verbatim captures of four real runs against a live DataHub |
+
+---
+
+## Trying it out
+
+Python 3.11 or newer. Two ways in.
+
+### Demo mode — nothing but Python
+
+```bash
+git clone https://github.com/Kaustuvi/cascade.git
+cd cascade
+python -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+python -m cascade.web
+```
+
+Open <http://localhost:8501> and click one of the example prompts. No DataHub, no API key, no
+network calls — Cascade serves pre-recorded metadata from
+[`cascade/fixtures/`](cascade/fixtures/README.md) that mirrors a real lineage graph, so the
+reasoning is the same as live mode on a smaller graph. Expected results per prompt are in
+[DEMO.md](DEMO.md#the-prompts), including a negative control that stays `safe` across all four
+changes.
+
+Optional and free — add an LLM key for reasoned explanations instead of templated ones:
+
+```bash
+export CASCADE_LLM_PROVIDER=groq
+export CASCADE_LLM_API_KEY=<key>     # free at https://console.groq.com/keys
+```
+
+### Live DataHub — where it writes back
+
+Needs Docker with roughly 8 GB free.
+
+```bash
+datahub docker quickstart            # first run takes 3-5 minutes
+datahub datapack load showcase-ecommerce
+
+export DATAHUB_GMS_URL=http://localhost:8080
+export CASCADE_DEMO_MODE=false
+python -m cascade.web
+```
+
+Run `Drop order_total from order_details`. Cascade resolves the dataset itself, traverses 34
+consumers across Snowflake, dbt, Looker, PowerBI and Tableau, and — because the risk comes out
+`critical` — writes governance artifacts back without being asked.
+
+Then open the dataset in DataHub at <http://localhost:9002> (`datahub` / `datahub`): a
+`cascade-deprecated` tag on `order_total` in the **Schema** tab, an impact warning appended to
+**About**, and a link to the full report under **Documentation**. [DEMO.md](DEMO.md) has a `curl`
+that verifies each one.
+
+Report links are held in memory, so don't restart Cascade between running an analysis and
+clicking its link.
+
+`pytest` runs the test suite. No services required.
 
 ---
 
@@ -60,51 +133,9 @@ against a real DataHub instance, 34 downstream consumers:
 | **high** | 4 | Referenced but not aggregated — plain projection |
 | **low** | 26 | Never touches this column |
 
----
-
-## Quick start
-
-### Zero dependencies — no Docker, no DataHub
-
-```bash
-git clone <repo-url>
-cd cascade
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-python -m cascade.web
-```
-
-Open <http://localhost:8501>. Demo mode auto-enables when `DATAHUB_GMS_URL` is unset, serving
-pre-recorded metadata from [`cascade/fixtures/`](cascade/fixtures/README.md) that mirrors a real
-lineage graph. Click any example prompt.
-
-### Optional: conversational reasoning, free
-
-Without an LLM key Cascade is fully functional — impact analysis is rule-based and responses are
-assembled from templates. Add a free key for LLM-generated reasoning and prose:
-
-```bash
-export CASCADE_LLM_PROVIDER=groq
-export CASCADE_LLM_API_KEY=<key>    # free: https://console.groq.com/keys
-python -m cascade.web
-```
-
-`gemini` also has a free tier. `openai` and `anthropic` are supported, and `ollama` runs entirely
-on your machine.
-
-### Against a live DataHub
-
-```bash
-datahub docker quickstart
-datahub datapack load showcase-ecommerce
-
-export DATAHUB_GMS_URL=http://localhost:8080
-export CASCADE_DEMO_MODE=false
-python -m cascade.web
-```
-
-[**DEMO.md**](DEMO.md) is the full walkthrough — six prompts with expected results, verification
-steps for the DataHub write-back, and known limitations.
+Those are the deterministic rule-based figures, which reproduce exactly. With an LLM configured
+the counts shift a little between runs — the risk tier is the stable signal, not the exact split.
+[DEMO.md](DEMO.md#live-mode-results) gives both sets.
 
 ---
 
@@ -150,13 +181,22 @@ the restraint is as much a part of the behaviour as the action.
 | Column lineage | `dataset.fineGrainedLineages` | Authoritative column provenance — survives renames |
 | Governance signals | `ownership`, `tags`, `glossaryTerms`, `assertions` | Detection-latency estimation |
 
-**Writes** — DataHub REST at `{gms}/aspects?action=ingestProposal`:
+**Writes** — DataHub REST at `{gms}/aspects?action=ingestProposal`, plus GraphQL mutations where
+the REST aspect would clobber existing data:
 
-| Aspect | Effect |
-|---|---|
-| `globalTags` | Applies a `cascade-deprecated` tag |
-| `editableDatasetProperties` | Writes an impact warning into the description |
-| `institutionalMemory` | Attaches a link to the full rendered report |
+| Aspect | API | Effect |
+|---|---|---|
+| `editableSchemaMetadata` | REST | Tags the **specific affected column** `cascade-deprecated` |
+| `globalTags` | REST | Tags the dataset `cascade-deprecated`, so it surfaces in search |
+| `editableDatasetProperties` | REST | **Appends** an impact warning to the description, preserving existing text |
+| `institutionalMemory` | GraphQL `addLink` | Attaches a link to the full rendered report |
+| `glossaryTerms` | GraphQL | Attaches a `pending-schema-change` term — opt-in via `write_governance` |
+
+Two details that took some doing. The description is written to **every sibling** of the dataset,
+because DataHub renders documentation from the primary sibling only — a Snowflake-only write is
+stored but never displayed. And the report link goes through the `addLink` mutation rather than a
+REST upsert, because upserting `institutionalMemory` replaces the entire element array and would
+destroy any pre-existing dbt documentation links.
 
 The write-back is the point. An analysis that only prints to a terminal helps one person once.
 Writing it back into the metadata graph means the next person — or the next agent — inherits it.
@@ -230,17 +270,17 @@ cascade/
 The LLM is optional at every layer. Every LLM path has a deterministic fallback, so Cascade
 produces a useful verdict with no API key configured.
 
-Full specification — requirements, design, and the four correctness properties — is in
-[`.kiro/spec/cascade-agent/`](.kiro/spec/cascade-agent/).
+Four correctness properties are enforced by the test suite, using `hypothesis` for the
+property-based ones:
+
+1. Governance write-back fires at `critical`/`high` risk and only there
+2. The narrative always contains all four required elements
+3. Demo and live mode return structurally identical responses
+4. Demo mode makes zero network calls
 
 ---
 
 ## Development
-
-```bash
-pip install -r requirements.txt
-pytest
-```
 
 Helper scripts:
 
@@ -248,7 +288,22 @@ Helper scripts:
 python scripts/discover_datasets.py    # Rank datasets in your DataHub by downstream count
 python scripts/gen_fixtures.py         # Regenerate demo-mode fixtures
 python scripts/capture_examples.py     # Capture real runs into examples/
+python scripts/load_sample_data.py     # Wait for GMS, then load the showcase-ecommerce datapack
+./scripts/wait_for_datahub.sh          # Block until GMS reports healthy
 ```
+
+`discover_datasets.py` is how you would point the demo at a different DataHub instance — it ranks
+datasets by downstream consumer count, which is what identified `order_details` as the best demo
+target in the first place.
+
+Running Cascade's MCP server in a container:
+
+```bash
+docker compose up --build
+```
+
+The image only serves the MCP server on stdio — it is not a way to run the web UI. `DATAHUB_GMS_URL`
+defaults to `host.docker.internal:8080` so it reaches a DataHub quickstart running on the host.
 
 Fixture filenames are derived from URNs by the loader's own normalizer, which
 `gen_fixtures.py` imports — so the generator and loader cannot drift. Edit fixtures by changing
@@ -276,8 +331,8 @@ The remainder get rule-based verdicts; every consumer still gets a classificatio
 at the intermediate dataset, not the original source. Correct handling needs transitive
 `schemaField` traversal — not implemented.
 
-**The deprecation tag lands on the dataset, not the column.** Field-level tagging needs the
-`editableSchemaMetadata` aspect. Description write-back replaces rather than appends.
+**Governance write-back annotates the source dataset only.** Affected consumers are named in the
+report but not tagged themselves, so a consumer owner sees nothing until they walk lineage upstream.
 
 ---
 

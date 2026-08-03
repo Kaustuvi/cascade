@@ -20,7 +20,6 @@ lib64/
 MANIFEST
 
 # Virtual environments
-.env
 .venv
 env/
 venv/
@@ -94,4 +93,6 @@ logs/
 Thumbs.db
 ehthumbs.db
 Desktop.ini
-.kiro\spec\cascade-agent
+
+# Kiro workspace (spec, steering, hooks) — not part of the submission
+.kiro/

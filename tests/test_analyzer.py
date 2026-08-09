@@ -284,3 +284,98 @@ class TestDeterminism:
             assert r.severity == first.severity
             assert r.explanation == first.explanation
             assert r.affected_queries == first.affected_queries
+
+
+# ---------------------------------------------------------------------------
+# Hypothesis property-based tests
+# ---------------------------------------------------------------------------
+
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+
+# Strategy: random column names (lowercase alpha, 3-15 chars)
+col_names = st.from_regex(r"[a-z][a-z_]{2,14}", fullmatch=True)
+
+# Strategy: random SQL snippets that DO reference a column
+def sql_referencing(col: str) -> st.SearchStrategy[str]:
+    return st.sampled_from([
+        f"SELECT {col}, id FROM orders",
+        f"SELECT SUM({col}) FROM orders",
+        f"SELECT * FROM t WHERE {col} > 0",
+        f"SELECT a FROM t JOIN x ON x.{col} = t.id",
+        f"SUMX(Orders, Orders[{col}])",
+    ])
+
+
+# Strategy: random SQL snippets that do NOT reference a column
+def sql_not_referencing(col: str) -> st.SearchStrategy[str]:
+    return st.sampled_from([
+        "SELECT id, name FROM orders",
+        "SELECT COUNT(*) FROM orders",
+        "SELECT * FROM t WHERE status = 'active'",
+        "SELECT a FROM t JOIN x ON x.key = t.id",
+    ])
+
+
+class TestHypothesisProperties:
+    """Property-based tests using hypothesis to verify invariants hold
+    across randomly generated inputs."""
+
+    @given(col=col_names)
+    @settings(max_examples=50, deadline=None)
+    def test_unreferenced_column_always_safe(self, col):
+        """Property: if no query references the column and no schema/lineage
+        match exists, the classification is always SAFE regardless of change type."""
+        for change_type in ChangeType:
+            change = _change(change_type, column=col)
+            ctx = _consumer(
+                queries=["SELECT id, name, status FROM unrelated_table"],
+                fields=["id", "name", "status"],
+            )
+            pred = analyzer._analyze_with_rules(change, ctx)
+            assert pred.classification == ImpactClassification.SAFE
+            assert pred.severity == "low"
+
+    @given(col=col_names)
+    @settings(max_examples=50, deadline=None)
+    def test_drop_referenced_column_never_safe(self, col):
+        """Property: dropping a column that IS referenced is never classified safe."""
+        change = _change(ChangeType.DROP_COLUMN, column=col)
+        ctx = _consumer(queries=[f"SELECT {col}, id FROM orders"])
+        pred = analyzer._analyze_with_rules(change, ctx)
+        assert pred.classification != ImpactClassification.SAFE
+        assert pred.severity in ("critical", "high")
+
+    @given(col=col_names)
+    @settings(max_examples=50, deadline=None)
+    def test_rename_referenced_always_critical(self, col):
+        """Property: renaming a column that appears in any query is always
+        critical silent corruption."""
+        change = _change(ChangeType.RENAME, column=col, new_name=f"{col}_new")
+        ctx = _consumer(queries=[f"SELECT {col} FROM orders"])
+        pred = analyzer._analyze_with_rules(change, ctx)
+        assert pred.classification == ImpactClassification.SILENT_CORRUPTION
+        assert pred.severity == "critical"
+
+    @given(col=col_names)
+    @settings(max_examples=50, deadline=None)
+    def test_type_change_aggregation_always_critical(self, col):
+        """Property: a type change on a column inside SUM/AVG is always critical."""
+        change = _change(ChangeType.CHANGE_TYPE, column=col, new_type="INTEGER")
+        ctx = _consumer(queries=[f"SELECT SUM({col}) AS total FROM orders"])
+        pred = analyzer._analyze_with_rules(change, ctx)
+        assert pred.classification == ImpactClassification.SILENT_CORRUPTION
+        assert pred.severity == "critical"
+
+    @given(col=col_names)
+    @settings(max_examples=50, deadline=None)
+    def test_classification_is_deterministic(self, col):
+        """Property: same input always produces same output (no randomness)."""
+        change = _change(ChangeType.DROP_COLUMN, column=col)
+        ctx = _consumer(queries=[f"SELECT {col} FROM t"])
+        results = [analyzer._analyze_with_rules(change, ctx) for _ in range(10)]
+        first = results[0]
+        for r in results[1:]:
+            assert r.classification == first.classification
+            assert r.severity == first.severity

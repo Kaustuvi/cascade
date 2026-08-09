@@ -42,7 +42,7 @@ Built for **[Build with DataHub: The Agent Hackathon](https://datahub.devpost.co
 | **License** | [Apache 2.0](LICENSE) |
 | **Open-source contribution** | [datahub-project/datahub-skills #121](https://github.com/datahub-project/datahub-skills/pull/121) — Cascade skill in the Skills Registry · [acryldata/mcp-server-datahub #206](https://github.com/acryldata/mcp-server-datahub/issues/206) — MCP tool surface gaps |
 | **DataHub version** | v1.5.0 · `mcp-server-datahub` 0.6.0 — use `datahub docker quickstart --version v1.5.0` |
-| **Demo video** | [YouTube link](https://youtube.com) _(update before submitting)_ |
+| **Demo video** | [YouTube](https://www.youtube.com/watch?v=rW95IZDeTjo) |
 | **Fastest way to try it** | [Option 1](#1-demo-mode--no-docker-no-datahub-no-api-key) below — about a minute, no Docker, no API key |
 | **Nothing to install?** | [`examples/`](examples/) holds verbatim captures of four real runs against a live DataHub |
 

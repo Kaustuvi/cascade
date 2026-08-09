@@ -1,6 +1,6 @@
 # Make customer_id nullable in order_details
 
-> Captured from a real run — **Live DataHub**, metadata source `http://localhost:8080`, impact reasoning via **groq / provider default**, 2026-08-03 16:23 UTC.
+> Captured from a real run — **Live DataHub**, metadata source `http://localhost:8080`, impact reasoning via **groq / provider default**, 2026-08-08 17:17 UTC.
 >
 > Regenerate with `python scripts/capture_examples.py`.
 
@@ -22,10 +22,10 @@ Make customer_id nullable in order_details
 | 1 | Extracting intent from natural language | Dataset: order_details, Column: customer_id, Change: make_nullable | — |
 | 2 | Resolving dataset URN via DataHub | Found: urn:li:dataset:(urn:li:dataPlatform:snowflake,b2fd91.order_entry_db.analytics.order_details,PROD) | `DataHub MCP → search` |
 | 3 | Traversing downstream lineage | 34 consumers found | `DataHub MCP → get_lineage` |
-| 4 | Fetching schema + queries per consumer | Loaded metadata for 34 consumers | `DataHub MCP → list_schema_fields, get_queries, get_entity` |
-| 5 | Semantic impact analysis (LLM-powered) | 6 silent, 1 assertion, 27 safe | `LLM → classify per consumer` |
+| 4 | Fetching schema + transformation logic per consumer | Loaded metadata for 34 consumers | `DataHub MCP → list_schema_fields, get_entities; GraphQL → viewProperties.logic, fineGrainedLineages` |
+| 5 | Semantic impact analysis (LLM-powered) | 6 silent, 0 assertion, 28 safe | `LLM → classify per consumer` |
 | 6 | Estimating detection latency | Latency added to silent corruption predictions | — |
-| 7 | Auto-writing governance artifacts to DataHub | Wrote: add_deprecation_tag, save_report_document | `DataHub SDK → add_deprecation_tag, save_report_document` |
+| 7 | Auto-writing governance artifacts to DataHub | Wrote: add_deprecation_tag, save_report_document | `DataHub MCP → add_tags, update_description; GraphQL → addLink` |
 | 8 | Generating conversational response | Narrative composed via LLM | `LLM → generate narrative` |
 
 ## Verdict
@@ -36,9 +36,9 @@ Make customer_id nullable in order_details
 
 | Silent corruption | Assertion failure | Safe | Consumers analyzed |
 |---|---|---|---|
-| 6 | 1 | 27 | 34 |
+| 6 | 0 | 28 | 34 |
 
-**Worst detection latency:** long
+**Worst detection latency:** short
 
 ## Impact by consumer
 
@@ -46,45 +46,53 @@ Make customer_id nullable in order_details
 
 - **URN:** `urn:li:dataset:(urn:li:dataPlatform:looker,b2fd91.order-entry.explore.order_details,PROD)`
 - **Type:** dataset
-- **Classification:** `silent_corruption` (high)
-- **Detection latency:** long (~168h, low confidence) — Failure will only surface during scheduled audits or incident investigation
+- **Classification:** `silent_corruption` (medium)
+- **Detection latency:** short (~12h, medium confidence) — Freshness SLA breach will trigger alert within SLA window
 
-The consumer's schema has a field 'customer_id' which is currently not nullable, but the proposed schema change makes it nullable. This could cause outer-join or COALESCE-based logic to silently change cardinality or totals, leading to incorrect results without any error raised. The 'customer_id' field is used in the consumer's schema, but no explicit NULL guard or cast is mentioned, making it prone to silent corruption.
+Column 'customer_id' is referenced in Order Details. Making it nullable may introduce NULLs into calculations or output that previously guaranteed non-null values. (Inferred from schema only: no transformation logic or column lineage is published for this consumer, but it exposes a field of the same name.)
+
+### 🔴 order_history
+
+- **URN:** `urn:li:dataset:(urn:li:dataPlatform:dbt,b2fd91.ORDER_ENTRY_DB.analytics.order_history,PROD)`
+- **Type:** dataset
+- **Classification:** `silent_corruption` (medium)
+- **Detection latency:** short (~12h, medium confidence) — Freshness SLA breach will trigger alert within SLA window
+
+Column 'customer_id' is referenced in order_history. Making it nullable may introduce NULLs into calculations or output that previously guaranteed non-null values.
+
+Affected queries:
+
+```sql
+{{
+    config(
+        materialized='incremental',
+        post_hook=[
+            "DELETE FROM {{ this }} WHERE as_of_date < dateadd(day, -5, current_timestamp())"
+        ]
+    )
+}}
+
+select
+  order_
+```
 
 ### 🔴 order_details
 
 - **URN:** `urn:li:dataset:(urn:li:dataPlatform:looker,b2fd91.order-entry-looker.view.order_details,PROD)`
 - **Type:** dataset
-- **Classification:** `silent_corruption` (high)
-- **Detection latency:** long (~168h, low confidence) — Failure will only surface during scheduled audits or incident investigation
+- **Classification:** `silent_corruption` (medium)
+- **Detection latency:** short (~12h, medium confidence) — Freshness SLA breach will trigger alert within SLA window
 
-The proposed schema change makes the 'customer_id' column nullable, which could silently corrupt results in queries that use this column in aggregations, arithmetic, or joins without explicit NULL guards. This change affects the 'order_details' view in Looker, specifically the 'customer_id' field, which is currently defined as not nullable. The lack of explicit NULL handling in the consumer's queries increases the risk of silent corruption.
-
-Affected queries:
-
-```sql
-SELECT * FROM order_details
-```
-```sql
-JOIN order_details ON customer_id
-```
-
-### 🔴 ORDER_DETAILS
-
-- **URN:** `urn:li:dataset:(urn:li:dataPlatform:powerbi,b2fd91.datahub_order_entries.ORDER_DETAILS,PROD)`
-- **Type:** dataset
-- **Classification:** `silent_corruption` (high)
-- **Detection latency:** long (~168h, low confidence) — Failure will only surface during scheduled audits or incident investigation
-
-The proposed schema change makes the 'customer_id' column nullable, which could lead to silent corruption in the downstream consumer's queries. Since the consumer's schema has a 'CUSTOMER_ID' field that is not nullable, any NULL values in the 'customer_id' column could cause incorrect results in queries that use this field without explicit NULL guards. This could affect queries that perform aggregations or arithmetic operations on the 'CUSTOMER_ID' field.
+Column 'customer_id' is referenced in order_details. Making it nullable may introduce NULLs into calculations or output that previously guaranteed non-null values.
 
 Affected queries:
 
 ```sql
-SELECT * FROM ORDER_DETAILS
-```
-```sql
-SELECT CUSTOMER_ID, SUM(ORDER_TOTAL) FROM ORDER_DETAILS GROUP BY CUSTOMER_ID
+# The name of this view in Looker is "Order Details"
+view: order_details {
+  # The sql_table_name parameter indicates the underlying database table
+  # to be used for all fields in this view.
+  sql_ta
 ```
 
 ### 🔴 ORDER_HISTORY
@@ -92,7 +100,7 @@ SELECT CUSTOMER_ID, SUM(ORDER_TOTAL) FROM ORDER_DETAILS GROUP BY CUSTOMER_ID
 - **URN:** `urn:li:dataset:(urn:li:dataPlatform:snowflake,b2fd91.order_entry_db.analytics.order_history,PROD)`
 - **Type:** dataset
 - **Classification:** `silent_corruption` (medium)
-- **Detection latency:** long (~168h, low confidence) — Failure will only surface during scheduled audits or incident investigation
+- **Detection latency:** short (~12h, medium confidence) — Freshness SLA breach will trigger alert within SLA window
 
 Column 'customer_id' is referenced in ORDER_HISTORY. Making it nullable may introduce NULLs into calculations or output that previously guaranteed non-null values. (Established from DataHub column-level lineage: no transformation logic is published for this consumer, but its lineage records this column as an upstream source.)
 
@@ -101,7 +109,7 @@ Column 'customer_id' is referenced in ORDER_HISTORY. Making it nullable may intr
 - **URN:** `urn:li:dataset:(urn:li:dataPlatform:powerbi,b2fd91.datahub_order_entries.Customer_Analytics_Measures,PROD)`
 - **Type:** dataset
 - **Classification:** `silent_corruption` (medium)
-- **Detection latency:** long (~168h, low confidence) — Failure will only surface during scheduled audits or incident investigation
+- **Detection latency:** short (~12h, medium confidence) — Freshness SLA breach will trigger alert within SLA window
 
 Column 'customer_id' is referenced in Customer Analytics Measures. Making it nullable may introduce NULLs into calculations or output that previously guaranteed non-null values.
 
@@ -119,7 +127,7 @@ AVERAGEX(
 - **URN:** `urn:li:dataset:(urn:li:dataPlatform:powerbi,b2fd91.datahub_order_entries.Essential_KPI_Measures,PROD)`
 - **Type:** dataset
 - **Classification:** `silent_corruption` (medium)
-- **Detection latency:** long (~168h, low confidence) — Failure will only surface during scheduled audits or incident investigation
+- **Detection latency:** short (~12h, medium confidence) — Freshness SLA breach will trigger alert within SLA window
 
 Column 'customer_id' is referenced in Essential KPI Measures. Making it nullable may introduce NULLs into calculations or output that previously guaranteed non-null values.
 
@@ -138,27 +146,13 @@ CALCULATE(
             MIN('ORDER_DETAILS'[order_date]),
 ```
 
-### 🟡 order_history
-
-- **URN:** `urn:li:dataset:(urn:li:dataPlatform:dbt,b2fd91.ORDER_ENTRY_DB.analytics.order_history,PROD)`
-- **Type:** dataset
-- **Classification:** `assertion_failure` (high)
-
-The consumer's schema has a NOT NULL assertion on the 'customer_id' field, which will be violated when the 'customer_id' column in the source dataset is made nullable. This change will cause an assertion failure, as the consumer's schema does not allow for NULL values in this field. The affected query is the incremental load query that selects data from the 'order_details' dataset.
-
-Affected queries:
-
-```sql
-select order_id, customer_id, order_status, order_total, updated_at::date as as_of_date from {{ ref('order_details') }}
-```
-
 ### 🟢 Order Entry Dashboard
 
 - **URN:** `urn:li:dashboard:(tableau,b2fd91.843bf583-900b-f1ba-0532-b5e67a0373dc)`
 - **Type:** dashboard
 - **Classification:** `safe` (low)
 
-The consumer is not affected by this change because no SQL queries referencing the source dataset are available, and there are no existing data-quality assertions or glossary terms on the affected column. The change to make the 'customer_id' column nullable does not impact the consumer's functionality. The lack of information about the consumer's schema and queries suggests that the change will not have any direct impact.
+Column 'customer_id' was not found in Order Entry Dashboard's queries or schema fields.
 
 ### 🟢 datahub_order_entries
 
@@ -166,7 +160,15 @@ The consumer is not affected by this change because no SQL queries referencing t
 - **Type:** dashboard
 - **Classification:** `safe` (low)
 
-The consumer is not affected by this change because no SQL queries referencing the source dataset are available, and there are no existing schema fields or data-quality assertions that would be impacted by making the 'customer_id' column nullable. The change is effectively isolated from the downstream consumer.
+Column 'customer_id' was not found in datahub_order_entries's queries or schema fields.
+
+### 🟢 ORDER_DETAILS
+
+- **URN:** `urn:li:dataset:(urn:li:dataPlatform:powerbi,b2fd91.datahub_order_entries.ORDER_DETAILS,PROD)`
+- **Type:** dataset
+- **Classification:** `safe` (low)
+
+Column 'customer_id' was not found in ORDER_DETAILS's queries or schema fields.
 
 ### 🟢 Promotions
 
@@ -174,7 +176,7 @@ The consumer is not affected by this change because no SQL queries referencing t
 - **Type:** dataset
 - **Classification:** `safe` (low)
 
-The consumer's schema does not have any fields that match the changed column 'customer_id', and there are no SQL queries available that reference the source dataset. Therefore, the schema change does not affect the consumer.
+Column 'customer_id' was not found in Promotions's queries or schema fields.
 
 ### 🟢 Order Mode
 
@@ -182,7 +184,7 @@ The consumer's schema does not have any fields that match the changed column 'cu
 - **Type:** dataset
 - **Classification:** `safe` (low)
 
-The consumer is not affected by this change because the column 'customer_id' is not referenced in any of the consumer's queries, and the consumer's schema does not have any fields that match the changed column. The change is related to making a column nullable, but since it's not used in the consumer's queries, there's no impact. The consumer's existing data-quality assertions do not reference the changed column.
+Column 'customer_id' was not found in Order Mode's queries or schema fields.
 
 ### 🟢 Orders By Day
 
@@ -190,7 +192,7 @@ The consumer is not affected by this change because the column 'customer_id' is 
 - **Type:** dataset
 - **Classification:** `safe` (low)
 
-The consumer's schema does not have any fields that match the changed column 'customer_id', and there are no SQL queries available that reference the source dataset. Therefore, the schema change does not affect the consumer.
+Column 'customer_id' was not found in Orders By Day's queries or schema fields.
 
 ### 🟢 Top Product Category
 
@@ -198,39 +200,39 @@ The consumer's schema does not have any fields that match the changed column 'cu
 - **Type:** dataset
 - **Classification:** `safe` (low)
 
-The consumer's schema fields do not match the changed column 'customer_id', and there are no SQL queries available that reference the source dataset. Therefore, the schema change does not affect the consumer.
+Column 'customer_id' was not found in Top Product Category's queries or schema fields.
 
-### 🟢 b2fd91.89f38fd7-058d-b66a-6db0-4f85f105468a
+### 🟢 Orders By Month
 
 - **URN:** `urn:li:chart:(tableau,b2fd91.89f38fd7-058d-b66a-6db0-4f85f105468a)`
 - **Type:** chart
 - **Classification:** `safe` (low)
 
-The consumer is not affected by this change because no SQL queries referencing the source dataset are available, and there are no schema fields or existing data-quality assertions on this consumer that would be impacted by making the 'customer_id' column nullable. The change is effectively isolated from the downstream consumer.
+The consumer 'Orders By Month' is not affected by the schema change because no SQL queries that reference the source dataset are available, and there are no existing data-quality assertions or glossary terms on the affected column 'customer_id'. The change to make 'customer_id' nullable does not impact the consumer's functionality.
 
-### 🟢 b2fd91.b8c660a8-10ea-e32a-b823-fa655e1c2f43
+### 🟢 Popular Products Categories
 
 - **URN:** `urn:li:chart:(tableau,b2fd91.b8c660a8-10ea-e32a-b823-fa655e1c2f43)`
 - **Type:** chart
 - **Classification:** `safe` (low)
 
-The consumer is not affected by this change because no SQL queries that reference the source dataset are available, and there are no existing data-quality assertions or glossary terms on the affected column. The change to make the 'customer_id' column nullable does not impact the consumer's schema or queries. The lack of information about the consumer's queries and schema suggests that the change will not have a significant impact.
+Column 'customer_id' was not found in Popular Products Categories's queries or schema fields.
 
-### 🟢 b2fd91.e051d978-989f-a329-5458-e01721b05570
+### 🟢 Promotions
 
 - **URN:** `urn:li:chart:(tableau,b2fd91.e051d978-989f-a329-5458-e01721b05570)`
 - **Type:** chart
 - **Classification:** `safe` (low)
 
-Column 'customer_id' was not found in b2fd91.e051d978-989f-a329-5458-e01721b05570's queries or schema fields.
+Column 'customer_id' was not found in Promotions's queries or schema fields.
 
-### 🟢 b2fd91.e36d7772-ac4d-4fd0-a893-aec88f3aa13e
+### 🟢 Order Mode
 
 - **URN:** `urn:li:chart:(tableau,b2fd91.e36d7772-ac4d-4fd0-a893-aec88f3aa13e)`
 - **Type:** chart
 - **Classification:** `safe` (low)
 
-Column 'customer_id' was not found in b2fd91.e36d7772-ac4d-4fd0-a893-aec88f3aa13e's queries or schema fields.
+Column 'customer_id' was not found in Order Mode's queries or schema fields.
 
 ### 🟢 Order Entry Dashboard
 
@@ -296,69 +298,69 @@ Column 'customer_id' was not found in Custom SQL Query's queries or schema field
 
 Column 'customer_id' was not found in Custom SQL Query's queries or schema fields.
 
-### 🟢 b2fd91.dashboard_elements.221
+### 🟢 Popular Products
 
 - **URN:** `urn:li:chart:(looker,b2fd91.dashboard_elements.221)`
 - **Type:** chart
 - **Classification:** `safe` (low)
 
-Column 'customer_id' was not found in b2fd91.dashboard_elements.221's queries or schema fields.
+Column 'customer_id' was not found in Popular Products's queries or schema fields.
 
-### 🟢 b2fd91.dashboard_elements.222
+### 🟢 Promotions
 
 - **URN:** `urn:li:chart:(looker,b2fd91.dashboard_elements.222)`
 - **Type:** chart
 - **Classification:** `safe` (low)
 
-Column 'customer_id' was not found in b2fd91.dashboard_elements.222's queries or schema fields.
+Column 'customer_id' was not found in Promotions's queries or schema fields.
 
-### 🟢 b2fd91.dashboard_elements.223
+### 🟢 Order Mode
 
 - **URN:** `urn:li:chart:(looker,b2fd91.dashboard_elements.223)`
 - **Type:** chart
 - **Classification:** `safe` (low)
 
-Column 'customer_id' was not found in b2fd91.dashboard_elements.223's queries or schema fields.
+Column 'customer_id' was not found in Order Mode's queries or schema fields.
 
-### 🟢 b2fd91.dashboard_elements.224
+### 🟢 Orders by Day
 
 - **URN:** `urn:li:chart:(looker,b2fd91.dashboard_elements.224)`
 - **Type:** chart
 - **Classification:** `safe` (low)
 
-Column 'customer_id' was not found in b2fd91.dashboard_elements.224's queries or schema fields.
+Column 'customer_id' was not found in Orders by Day's queries or schema fields.
 
-### 🟢 b2fd91.pages.66666666-7777-8888-9999-000000000000.217abe0d5c1cd421c384
+### 🟢 Customer Analysis
 
 - **URN:** `urn:li:chart:(powerbi,b2fd91.pages.66666666-7777-8888-9999-000000000000.217abe0d5c1cd421c384)`
 - **Type:** chart
 - **Classification:** `safe` (low)
 
-Column 'customer_id' was not found in b2fd91.pages.66666666-7777-8888-9999-000000000000.217abe0d5c1cd421c384's queries or schema fields.
+Column 'customer_id' was not found in Customer Analysis's queries or schema fields.
 
-### 🟢 b2fd91.pages.66666666-7777-8888-9999-000000000000.3f48c0bf859b2d14dcd0
+### 🟢 Geographics
 
 - **URN:** `urn:li:chart:(powerbi,b2fd91.pages.66666666-7777-8888-9999-000000000000.3f48c0bf859b2d14dcd0)`
 - **Type:** chart
 - **Classification:** `safe` (low)
 
-Column 'customer_id' was not found in b2fd91.pages.66666666-7777-8888-9999-000000000000.3f48c0bf859b2d14dcd0's queries or schema fields.
+Column 'customer_id' was not found in Geographics's queries or schema fields.
 
-### 🟢 b2fd91.pages.66666666-7777-8888-9999-000000000000.83a9aaa3207edd6c721e
+### 🟢 Executive Summary
 
 - **URN:** `urn:li:chart:(powerbi,b2fd91.pages.66666666-7777-8888-9999-000000000000.83a9aaa3207edd6c721e)`
 - **Type:** chart
 - **Classification:** `safe` (low)
 
-Column 'customer_id' was not found in b2fd91.pages.66666666-7777-8888-9999-000000000000.83a9aaa3207edd6c721e's queries or schema fields.
+Column 'customer_id' was not found in Executive Summary's queries or schema fields.
 
-### 🟢 b2fd91.pages.66666666-7777-8888-9999-000000000000.85e432543b30346a0507
+### 🟢 DAX Visual
 
 - **URN:** `urn:li:chart:(powerbi,b2fd91.pages.66666666-7777-8888-9999-000000000000.85e432543b30346a0507)`
 - **Type:** chart
 - **Classification:** `safe` (low)
 
-Column 'customer_id' was not found in b2fd91.pages.66666666-7777-8888-9999-000000000000.85e432543b30346a0507's queries or schema fields.
+Column 'customer_id' was not found in DAX Visual's queries or schema fields.
 
 ### 🟢 ORDER_DETAILS_REPLICA
 
@@ -375,7 +377,7 @@ The agent decided these were warranted by the risk level and performed them with
 - Applied the `cascade-deprecated` tag in DataHub
 - Attached the impact report to the dataset (institutional memory)
 
-Report URL written into DataHub: `http://localhost:8501/report/0c764159-032c-4508-8830-8200a0c1b443`
+Report URL written into DataHub: `http://localhost:8501/report/a0c750c2-f087-4e20-b7f2-6cb013d9d67e`
 
 ## Agent narrative
 
@@ -384,42 +386,38 @@ Report URL written into DataHub: `http://localhost:8501/report/0c764159-032c-450
 ### 🔴 What will silently break
 
 **Order Details** (dataset on dataset)
-> The consumer's schema has a field 'customer_id' which is currently not nullable, but the proposed schema change makes it nullable. This could cause outer-join or COALESCE-based logic to silently change cardinality or totals, leading to incorrect results without any error raised. The 'customer_id' field is used in the consumer's schema, but no explicit NULL guard or cast is mentioned, making it prone to silent corruption.
+> Column 'customer_id' is referenced in Order Details. Making it nullable may introduce NULLs into calculations or output that previously guaranteed non-null values. (Inferred from schema only: no transformation logic or column lineage is published for this consumer, but it exposes a field of the same name.)
 
-_Time to notice: **long** (~168 hours) — Failure will only surface during scheduled audits or incident investigation_
+_Time to notice: **short** (~12 hours) — Freshness SLA breach will trigger alert within SLA window_
+
+**order_history** (dataset on dataset)
+> Column 'customer_id' is referenced in order_history. Making it nullable may introduce NULLs into calculations or output that previously guaranteed non-null values.
+
+_Time to notice: **short** (~12 hours) — Freshness SLA breach will trigger alert within SLA window_
 
 **order_details** (dataset on dataset)
-> The proposed schema change makes the 'customer_id' column nullable, which could silently corrupt results in queries that use this column in aggregations, arithmetic, or joins without explicit NULL guards. This change affects the 'order_details' view in Looker, specifically the 'customer_id' field, which is currently defined as not nullable. The lack of explicit NULL handling in the consumer's queries increases the risk of silent corruption.
+> Column 'customer_id' is referenced in order_details. Making it nullable may introduce NULLs into calculations or output that previously guaranteed non-null values.
 
-_Time to notice: **long** (~168 hours) — Failure will only surface during scheduled audits or incident investigation_
-
-**ORDER_DETAILS** (dataset on dataset)
-> The proposed schema change makes the 'customer_id' column nullable, which could lead to silent corruption in the downstream consumer's queries. Since the consumer's schema has a 'CUSTOMER_ID' field that is not nullable, any NULL values in the 'customer_id' column could cause incorrect results in queries that use this field without explicit NULL guards. This could affect queries that perform aggregations or arithmetic operations on the 'CUSTOMER_ID' field.
-
-_Time to notice: **long** (~168 hours) — Failure will only surface during scheduled audits or incident investigation_
+_Time to notice: **short** (~12 hours) — Freshness SLA breach will trigger alert within SLA window_
 
 **ORDER_HISTORY** (dataset on dataset)
 > Column 'customer_id' is referenced in ORDER_HISTORY. Making it nullable may introduce NULLs into calculations or output that previously guaranteed non-null values. (Established from DataHub column-level lineage: no transformation logic is published for this consumer, but its lineage records this column as an upstream source.)
 
-_Time to notice: **long** (~168 hours) — Failure will only surface during scheduled audits or incident investigation_
+_Time to notice: **short** (~12 hours) — Freshness SLA breach will trigger alert within SLA window_
 
 **Customer Analytics Measures** (dataset on dataset)
 > Column 'customer_id' is referenced in Customer Analytics Measures. Making it nullable may introduce NULLs into calculations or output that previously guaranteed non-null values.
 
-_Time to notice: **long** (~168 hours) — Failure will only surface during scheduled audits or incident investigation_
+_Time to notice: **short** (~12 hours) — Freshness SLA breach will trigger alert within SLA window_
 
 **Essential KPI Measures** (dataset on dataset)
 > Column 'customer_id' is referenced in Essential KPI Measures. Making it nullable may introduce NULLs into calculations or output that previously guaranteed non-null values.
 
-_Time to notice: **long** (~168 hours) — Failure will only surface during scheduled audits or incident investigation_
-
-### 🟡 What will fail loudly
-
-**order_history** — The consumer's schema has a NOT NULL assertion on the 'customer_id' field, which will be violated when the 'customer_id' column in the source dataset is made nullable. This change will cause an assertion failure, as the consumer's schema does not allow for NULL values in this field. The affected query is the incremental load query that selects data from the 'order_details' dataset.
+_Time to notice: **short** (~12 hours) — Freshness SLA breach will trigger alert within SLA window_
 
 ### 🟢 Unaffected
 
-Order Entry Dashboard, datahub_order_entries, Promotions, Order Mode, Orders By Day, Top Product Category, b2fd91.89f38fd7-058d-b66a-6db0-4f85f105468a, b2fd91.b8c660a8-10ea-e32a-b823-fa655e1c2f43, b2fd91.e051d978-989f-a329-5458-e01721b05570, b2fd91.e36d7772-ac4d-4fd0-a893-aec88f3aa13e, Order Entry Dashboard, Geographic Measures, Product Perfromance Measures, Time Inteligence Measures, Custom SQL Query, Custom SQL Query, Custom SQL Query, Custom SQL Query, b2fd91.dashboard_elements.221, b2fd91.dashboard_elements.222, b2fd91.dashboard_elements.223, b2fd91.dashboard_elements.224, b2fd91.pages.66666666-7777-8888-9999-000000000000.217abe0d5c1cd421c384, b2fd91.pages.66666666-7777-8888-9999-000000000000.3f48c0bf859b2d14dcd0, b2fd91.pages.66666666-7777-8888-9999-000000000000.83a9aaa3207edd6c721e, b2fd91.pages.66666666-7777-8888-9999-000000000000.85e432543b30346a0507, ORDER_DETAILS_REPLICA — no references to this column found.
+Order Entry Dashboard, datahub_order_entries, ORDER_DETAILS, Promotions, Order Mode, Orders By Day, Top Product Category, Orders By Month, Popular Products Categories, Promotions, Order Mode, Order Entry Dashboard, Geographic Measures, Product Perfromance Measures, Time Inteligence Measures, Custom SQL Query, Custom SQL Query, Custom SQL Query, Custom SQL Query, Popular Products, Promotions, Order Mode, Orders by Day, Customer Analysis, Geographics, Executive Summary, DAX Visual, ORDER_DETAILS_REPLICA — no references to this column found.
 
 ### 🤖 Actions I took automatically
 
@@ -430,3 +428,5 @@ Order Entry Dashboard, datahub_order_entries, Promotions, Order Mode, Orders By 
 
 ---
 **Recommendation:** Review all affected consumers before deploying. Consider adding data quality assertions to catch this class of failure.
+
+<!-- cascade-summary: {"goal": "Make customer_id nullable in order_details", "risk": "high", "silent": 6, "assertion": 0, "safe": 28, "consumers": 34} -->

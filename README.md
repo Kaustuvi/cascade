@@ -3,6 +3,7 @@
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue)](https://python.org)
 [![MCP](https://img.shields.io/badge/protocol-MCP-green)](https://modelcontextprotocol.io)
+[![Tests](https://github.com/Kaustuvi/cascade/actions/workflows/test.yml/badge.svg)](https://github.com/Kaustuvi/cascade/actions/workflows/test.yml)
 
 DataHub's Impact Analysis tells you **what is connected** to a dataset. Cascade tells you
 **what will actually happen** to each connection if you make a specific change — and, crucially,
@@ -36,11 +37,12 @@ Built for **[Build with DataHub: The Agent Hackathon](https://datahub.devpost.co
 | | |
 |---|---|
 | **What it is** | An autonomous agent that predicts which downstream consumers will *silently* produce wrong results after a schema change, estimates how long the wrong data will go unnoticed, and writes its findings back into DataHub unprompted |
-| **DataHub integration** | Two-way — reads lineage, schemas, transformation logic and column-level provenance via GraphQL; writes tags, descriptions, report links and glossary terms via REST and GraphQL mutations |
+| **DataHub integration** | Two-way, through **DataHub's own MCP Server** — reads lineage, schemas and entity metadata via its tools, and writes tags, descriptions and glossary terms back through its mutation tools. Cascade is itself an MCP server, so it consumes DataHub over MCP and exposes its own analysis over MCP |
 | **Interfaces** | Web chat UI, terminal REPL, and an MCP server exposing 5 tools |
 | **License** | [Apache 2.0](LICENSE) |
-| **Tested against** | DataHub v1.5.0.6, `showcase-ecommerce` datapack, 34 real downstream consumers |
-| **Demo video** | _(add link before submitting)_ |
+| **Open-source contribution** | [datahub-project/datahub-skills #121](https://github.com/datahub-project/datahub-skills/pull/121) — Cascade skill in the Skills Registry · [acryldata/mcp-server-datahub #206](https://github.com/acryldata/mcp-server-datahub/issues/206) — MCP tool surface gaps |
+| **DataHub version** | v1.5.0 · `mcp-server-datahub` 0.6.0 — use `datahub docker quickstart --version v1.5.0` |
+| **Demo video** | [YouTube link](https://youtube.com) _(update before submitting)_ |
 | **Fastest way to try it** | [Option 1](#1-demo-mode--no-docker-no-datahub-no-api-key) below — about a minute, no Docker, no API key |
 | **Nothing to install?** | [`examples/`](examples/) holds verbatim captures of four real runs against a live DataHub |
 
@@ -80,7 +82,7 @@ export CASCADE_LLM_API_KEY=<key>     # free at https://console.groq.com/keys
 Needs Docker with roughly 8 GB free.
 
 ```bash
-datahub docker quickstart            # first run takes 3-5 minutes
+datahub docker quickstart --version v1.5.0   # pin to tested version; first run 3-5 minutes
 datahub datapack load showcase-ecommerce
 
 export DATAHUB_GMS_URL=http://localhost:8080
@@ -147,9 +149,9 @@ You give it a goal. It decides the steps.
 Goal: "Drop order_total from order_details"
 
  1  Extract intent .................. column, change type, dataset hint
- 2  Resolve dataset URN ............. DataHub GraphQL → search
+ 2  Resolve dataset URN ............. DataHub MCP → search
  3  Parse into SchemaChange
- 4  Traverse lineage ............... DataHub GraphQL → searchAcrossLineage (34 consumers, 4 hops)
+ 4  Traverse lineage ............... DataHub MCP → get_lineage (34 consumers)
  5  Gather per-consumer metadata ... schema fields, transformation logic, column lineage, assertions
  6  Classify impact ................ LLM reasoning, or deterministic rules
  7  Estimate detection latency
@@ -169,34 +171,47 @@ the restraint is as much a part of the behaviour as the action.
 
 ## Two-way DataHub integration
 
-**Reads** — DataHub GraphQL at `{gms}/api/graphql`:
+Cascade talks to DataHub through [`mcp-server-datahub`](https://github.com/acryldata/mcp-server-datahub),
+DataHub's own MCP Server — the same component you would point Cursor or Claude at. It's a `FastMCP`
+instance, so Cascade drives it **in-process** over FastMCP's in-memory transport: a real MCP
+protocol round-trip with no subprocess, no `uvx`, and no extra port.
 
-| What | API | Used for |
+**Reads** — MCP tools:
+
+| Tool | Used for |
+|---|---|
+| `search` | Resolving a dataset name to a URN autonomously |
+| `get_lineage` | Downstream traversal — 34 consumers at 3 hops on the sample datapack |
+| `list_schema_fields` | Column types, nullability, glossary terms |
+| `get_entities` | Ownership, domain, structured properties (including the real freshness SLA) |
+
+**Writes** — MCP mutation tools:
+
+| Tool | Effect |
+|---|---|
+| `add_tags` with `column_paths` | Tags the **specific affected column** `cascade-deprecated`, plus the dataset |
+| `update_description` with `operation="append"` | Appends an impact warning, preserving existing docs |
+| `add_terms` | Attaches a `pending-schema-change` term — opt-in via `write_governance` |
+
+**What MCP can't provide, and why** — stated plainly rather than papered over, because a silently
+missing signal is worse than a documented gap:
+
+| Signal | Source | Why not MCP |
 |---|---|---|
-| Dataset discovery | `search` | Resolving a name to a URN autonomously |
-| Lineage | `searchAcrossLineage` | Recursive downstream traversal with cycle detection |
-| Schema | `dataset.schemaMetadata` | Column types, nullability, glossary terms |
-| Transformation logic | `dataset.viewProperties.logic` | The SQL / LookML / M-query behind derived datasets |
-| Measure expressions | `schemaMetadata.fields[].description` | PowerBI DAX, where `nativeDataType == "measure"` |
-| Column lineage | `dataset.fineGrainedLineages` | Authoritative column provenance — survives renames |
-| Governance signals | `ownership`, `tags`, `glossaryTerms`, `assertions` | Detection-latency estimation |
+| Transformation logic | `viewProperties.logic` (GraphQL) | `get_dataset_queries` reads QUERY entities; `showcase-ecommerce` has zero, so it returns `total: 0` |
+| Measure expressions | `schemaMetadata.fields[].description` (GraphQL) | `list_schema_fields` omits descriptions, where PowerBI keeps DAX |
+| Column-level lineage | `fineGrainedLineages` (GraphQL) | MCP scopes column lineage to one named column per call; this needs the whole map |
+| Tags + assertions | GraphQL | `get_entities` returns `null` for both, and assertions drive latency estimation |
+| Report link | `addLink` mutation (GraphQL) | MCP's `save_document` creates a knowledge-base Document, not an `institutionalMemory` link |
 
-**Writes** — DataHub REST at `{gms}/aspects?action=ingestProposal`, plus GraphQL mutations where
-the REST aspect would clobber existing data:
+The agent's step trace names whichever transport actually served each step, so the reasoning panel
+and the source agree.
 
-| Aspect | API | Effect |
-|---|---|---|
-| `editableSchemaMetadata` | REST | Tags the **specific affected column** `cascade-deprecated` |
-| `globalTags` | REST | Tags the dataset `cascade-deprecated`, so it surfaces in search |
-| `editableDatasetProperties` | REST | **Appends** an impact warning to the description, preserving existing text |
-| `institutionalMemory` | GraphQL `addLink` | Attaches a link to the full rendered report |
-| `glossaryTerms` | GraphQL | Attaches a `pending-schema-change` term — opt-in via `write_governance` |
-
-Two details that took some doing. The description is written to **every sibling** of the dataset,
-because DataHub renders documentation from the primary sibling only — a Snowflake-only write is
-stored but never displayed. And the report link goes through the `addLink` mutation rather than a
-REST upsert, because upserting `institutionalMemory` replaces the entire element array and would
-destroy any pre-existing dbt documentation links.
+Two details that took some doing. The description **and** the report link are written to *every
+sibling*, because DataHub renders documentation from the primary sibling only — a Snowflake-only
+write is stored but never displayed. And the report link goes through `addLink` rather than a REST
+upsert, because upserting `institutionalMemory` replaces the entire element array and would destroy
+the dataset's existing dbt documentation links.
 
 The write-back is the point. An analysis that only prints to a terminal helps one person once.
 Writing it back into the metadata graph means the next person — or the next agent — inherits it.
@@ -229,6 +244,7 @@ structured access for programmatic callers. Config template: [`mcp_config.json`]
 | Variable | Default | Notes |
 |---|---|---|
 | `DATAHUB_GMS_URL` | `http://localhost:8080` | Unset ⇒ demo mode auto-enables |
+| `DATAHUB_GMS_TOKEN` | none | Personal access token. Not needed on a quickstart with auth disabled |
 | `CASCADE_DEMO_MODE` | `false` | `true` forces fixtures |
 | `CASCADE_LLM_PROVIDER` | none | `groq`, `gemini`, `openai`, `anthropic`, `ollama` |
 | `CASCADE_LLM_MODEL` | provider default | e.g. `llama-3.3-70b-versatile` |
@@ -257,8 +273,9 @@ cascade/
 │   ├── report.py            # FailureReport assembly + cache
 │   └── simulator.py         # Incident pattern replay
 ├── integrations/
-│   ├── datahub_reader.py    # DataHub GraphQL client (reads)
-│   ├── datahub_writer.py    # DataHub REST client (writes)
+│   ├── datahub_mcp.py       # DataHub MCP Server client — the live read/write path
+│   ├── datahub_reader.py    # GraphQL reads for the aspects MCP doesn't expose
+│   ├── datahub_writer.py    # REST/GraphQL writes; base class of the MCP writer
 │   ├── fixture_loader.py    # Demo-mode stand-in, same interface as the reader
 │   └── llm_client.py        # Provider abstraction, 5 backends
 ├── models/schemas.py        # Pydantic models — the shared vocabulary
@@ -315,8 +332,9 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for conventions.
 
 ## Honest limitations
 
-**Reports are held in memory.** Restarting the server invalidates report links already written
-into DataHub. Run an analysis and follow its link in the same session.
+**Reports are persisted to disk.** The `.cascade_reports/` directory stores each report as a JSON
+file. Links written into DataHub survive server restarts. Override the location with
+`CASCADE_REPORTS_DIR`.
 
 **Transformation logic isn't always SQL.** 13 of 34 consumers in the sample datapack publish
 logic; the rest are dashboards and charts with none. Where it exists it may be LookML or PowerBI

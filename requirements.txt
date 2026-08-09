@@ -1,12 +1,21 @@
-fastmcp>=2.0
-httpx>=0.27
-acryl-datahub>=0.14
-openai>=1.0
-anthropic>=0.25
-pydantic>=2.0
+# Core dependencies — tested against these versions on DataHub Core v1.5.0
+fastmcp>=3.2                   # 3.4.4 tested
+httpx>=0.27                    # 0.28.1 tested
+acryl-datahub>=1.3.1.7        # 1.6.0.15 tested
+pydantic>=2.0                  # 2.13.4 tested
 python-dotenv>=1.0
 fastapi>=0.111
 uvicorn>=0.30
+
+# DataHub's own MCP Server — Cascade drives it in-process as an MCP client.
+# This is how it reads lineage/schemas and writes tags, descriptions and glossary terms.
+mcp-server-datahub>=0.6.0     # 0.6.0 tested
+
+# LLM providers (only the one you configure is actually called at runtime)
+openai>=1.0
+anthropic>=0.25
+
+# Dev / test
 pytest>=8.0
 pytest-asyncio>=0.23
 hypothesis>=6.100

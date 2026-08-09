@@ -96,3 +96,6 @@ Desktop.ini
 
 # Kiro workspace (spec, steering, hooks) — not part of the submission
 .kiro/
+
+# Cascade persisted reports (regenerated on each analysis run)
+.cascade_reports/

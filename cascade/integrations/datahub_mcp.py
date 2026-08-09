@@ -37,6 +37,7 @@ Requirements: 2.1, 2.2, 2.3, 2.4, 2.5, 10.1
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -64,6 +65,10 @@ logger = logging.getLogger(__name__)
 # exactly once per process no matter how many readers are constructed.
 _TOOLS_REGISTERED = False
 
+# The SDK default of 30s is not enough for mutations against a dataset whose
+# previous writes are still working through GMS's change log.
+DATAHUB_TIMEOUT_SEC = 120
+
 
 def _ensure_mcp_server(gms_url: str, token: str | None):
     """Configure and return DataHub's MCP server singleton.
@@ -81,15 +86,12 @@ def _ensure_mcp_server(gms_url: str, token: str | None):
     global _TOOLS_REGISTERED
 
     os.environ.setdefault("TOOLS_IS_MUTATION_ENABLED", "true")
-    # The MCP server logs a full traceback through loguru on any tool failure,
-    # which would bury Cascade's own output. Cascade already logs every failed
-    # tool call with its arguments, so the duplicate is pure noise.
-    os.environ.setdefault("LOGURU_LEVEL", "ERROR")
 
     from datahub.sdk.main_client import DataHubClient
     from mcp_server_datahub import mcp_server as ms
 
-    ms.set_datahub_client(DataHubClient(server=gms_url, token=token or None))
+    _silence_loguru()
+    ms.set_datahub_client(_build_datahub_client(DataHubClient, gms_url, token))
 
     if not _TOOLS_REGISTERED:
         ms.register_all_tools(is_oss=True)
@@ -97,6 +99,46 @@ def _ensure_mcp_server(gms_url: str, token: str | None):
         logger.info("Registered DataHub MCP tools (in-process, gms=%s)", gms_url)
 
     return ms.mcp
+
+
+def _silence_loguru() -> None:
+    """Remove the MCP server's loguru sink.
+
+    On any tool failure the server logs the exception with ``backtrace`` and
+    ``diagnose`` enabled, which prints well over a hundred lines including local
+    variable values. Cascade already logs every failed tool call with its
+    arguments, so the duplicate would only bury Cascade's own output.
+    """
+    try:
+        from loguru import logger as _loguru_logger
+
+        _loguru_logger.remove()
+    except Exception:  # pragma: no cover - loguru is a transitive dependency
+        pass
+
+
+def _build_datahub_client(client_cls, gms_url: str, token: str | None):
+    """Construct a DataHub SDK client with a timeout suited to write bursts.
+
+    The SDK defaults to a 30 second read timeout. ``batchAddTags`` against a
+    freshly-written dataset can exceed that while GMS is still processing the
+    change log from previous writes, which surfaces as a ``ReadTimeoutError``
+    even though the mutation itself is fine. The keyword differs across SDK
+    versions, so fall back to the plain constructor rather than hard-failing.
+    """
+    try:
+        from datahub.ingestion.graph.config import DatahubClientConfig
+
+        return client_cls(
+            config=DatahubClientConfig(
+                server=gms_url, token=token or None, timeout_sec=DATAHUB_TIMEOUT_SEC
+            )
+        )
+    except Exception as e:
+        logger.debug(
+            "Could not set DataHub client timeout (%s); using SDK default", e
+        )
+        return client_cls(server=gms_url, token=token or None)
 
 
 class _MCPSession:
@@ -123,19 +165,39 @@ class _MCPSession:
             self._client = client
         return self._client
 
-    async def _call(self, tool: str, args: dict[str, Any]) -> Any:
+    async def _call(
+        self, tool: str, args: dict[str, Any], attempts: int = 1
+    ) -> Any:
         """Invoke an MCP tool and return its parsed JSON payload.
 
         Returns ``None`` when the call fails or yields no content. Callers log
         and degrade rather than raising, because a missing aspect must never be
         indistinguishable from "nothing downstream".
+
+        Args:
+            tool: MCP tool name.
+            args: Tool arguments.
+            attempts: Total tries. Reads leave this at 1 — a slow read is better
+                retried by the user than silently doubled. Writes pass more,
+                because GMS can time out on a mutation that would otherwise
+                succeed and losing a governance artifact is the worse failure.
         """
-        try:
-            client = await self._get_client()
-            result = await client.call_tool(tool, args)
-        except Exception as e:
-            logger.warning("MCP tool %s failed: %s: %s", tool, type(e).__name__, e)
-            return None
+        result = None
+        for attempt in range(1, attempts + 1):
+            try:
+                client = await self._get_client()
+                result = await client.call_tool(tool, args)
+                break
+            except Exception as e:
+                if attempt < attempts:
+                    logger.warning(
+                        "MCP tool %s failed (attempt %d/%d): %s: %s — retrying",
+                        tool, attempt, attempts, type(e).__name__, e,
+                    )
+                    await asyncio.sleep(2 * attempt)
+                    continue
+                logger.warning("MCP tool %s failed: %s: %s", tool, type(e).__name__, e)
+                return None
 
         if not result.content:
             return None
@@ -474,11 +536,13 @@ class DataHubMCPWriter(DataHubWriter):
                     "entity_urns": [dataset_urn],
                     "column_paths": [column_name],
                 },
+                attempts=3,
             )
             # Dataset level — the discovery signal, shown on the header.
             dataset_result = await self._mcp._call(
                 "add_tags",
                 {"tag_urns": [tag_urn], "entity_urns": [dataset_urn]},
+                attempts=3,
             )
 
             if column_result is None and dataset_result is None:
@@ -539,6 +603,7 @@ class DataHubMCPWriter(DataHubWriter):
                         "operation": "append" if current.strip() else "replace",
                         "description": warning,
                     },
+                    attempts=3,
                 )
                 if result is not None:
                     written.append(target)

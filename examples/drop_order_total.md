@@ -1,6 +1,6 @@
 # Drop order_total from order_details
 
-> Captured from a real run — **Live DataHub**, metadata source `http://localhost:8080`, impact reasoning via **groq / provider default**, 2026-08-03 16:20 UTC.
+> Captured from a real run — **Live DataHub**, metadata source `http://localhost:8080`, impact reasoning via **groq / provider default**, 2026-08-08 17:06 UTC.
 >
 > Regenerate with `python scripts/capture_examples.py`.
 
@@ -22,42 +22,77 @@ Drop order_total from order_details
 | 1 | Extracting intent from natural language | Dataset: order_details, Column: order_total, Change: drop_column | — |
 | 2 | Resolving dataset URN via DataHub | Found: urn:li:dataset:(urn:li:dataPlatform:snowflake,b2fd91.order_entry_db.analytics.order_details,PROD) | `DataHub MCP → search` |
 | 3 | Traversing downstream lineage | 34 consumers found | `DataHub MCP → get_lineage` |
-| 4 | Fetching schema + queries per consumer | Loaded metadata for 34 consumers | `DataHub MCP → list_schema_fields, get_queries, get_entity` |
-| 5 | Semantic impact analysis (LLM-powered) | 6 silent, 1 assertion, 27 safe | `LLM → classify per consumer` |
+| 4 | Fetching schema + transformation logic per consumer | Loaded metadata for 34 consumers | `DataHub MCP → list_schema_fields, get_entities; GraphQL → viewProperties.logic, fineGrainedLineages` |
+| 5 | Semantic impact analysis (LLM-powered) | 8 silent, 0 assertion, 26 safe | `LLM → classify per consumer` |
 | 6 | Estimating detection latency | Latency added to silent corruption predictions | — |
-| 7 | Auto-writing governance artifacts to DataHub | Wrote: add_deprecation_tag, save_report_document, update_description | `DataHub SDK → add_deprecation_tag, save_report_document, update_description` |
+| 7 | Auto-writing governance artifacts to DataHub | Wrote: add_deprecation_tag, save_report_document, update_description | `DataHub MCP → add_tags, update_description; GraphQL → addLink` |
 | 8 | Generating conversational response | Narrative composed via LLM | `LLM → generate narrative` |
 
 ## Verdict
 
 **Overall risk: CRITICAL**
 
-STOP: 6 downstream consumer(s) will experience silent data corruption. Fix all affected consumers before proceeding.
+STOP: 8 downstream consumer(s) will experience silent data corruption. Fix all affected consumers before proceeding.
 
 | Silent corruption | Assertion failure | Safe | Consumers analyzed |
 |---|---|---|---|
-| 6 | 1 | 27 | 34 |
+| 8 | 0 | 26 | 34 |
 
-**Worst detection latency:** long
+**Worst detection latency:** short
 
 ## Impact by consumer
 
-### 🔴 ORDER_DETAILS
+### 🔴 Order Details
 
-- **URN:** `urn:li:dataset:(urn:li:dataPlatform:powerbi,b2fd91.datahub_order_entries.ORDER_DETAILS,PROD)`
+- **URN:** `urn:li:dataset:(urn:li:dataPlatform:looker,b2fd91.order-entry.explore.order_details,PROD)`
 - **Type:** dataset
 - **Classification:** `silent_corruption` (critical)
-- **Detection latency:** long (~168h, low confidence) — Failure will only surface during scheduled audits or incident investigation
+- **Detection latency:** short (~12h, medium confidence) — Freshness SLA breach will trigger alert within SLA window
 
-The consumer's schema includes the ORDER_TOTAL field which is being dropped from the source dataset, and there are no explicit NULL guards or type checks in the provided SQL queries. This will cause the consumer to produce wrong results silently, as the ORDER_TOTAL field is not nullable in the consumer's schema. The lack of existing data-quality assertions on this consumer means that this issue may not be immediately detected.
+Column 'order_total' is referenced in SELECT or arithmetic expressions of Order Details. Dropping it will produce silent NULL values or calculation errors. (Inferred from schema only: no transformation logic or column lineage is published for this consumer, but it exposes a field of the same name.)
+
+### 🔴 order_history
+
+- **URN:** `urn:li:dataset:(urn:li:dataPlatform:dbt,b2fd91.ORDER_ENTRY_DB.analytics.order_history,PROD)`
+- **Type:** dataset
+- **Classification:** `silent_corruption` (critical)
+- **Detection latency:** short (~12h, medium confidence) — Freshness SLA breach will trigger alert within SLA window
+
+Column 'order_total' is referenced in SELECT or arithmetic expressions of order_history. Dropping it will produce silent NULL values or calculation errors.
 
 Affected queries:
 
 ```sql
-let Source = Snowflake.Databases(...)
+{{
+    config(
+        materialized='incremental',
+        post_hook=[
+            "DELETE FROM {{ this }} WHERE as_of_date < dateadd(day, -5, current_timestamp())"
+        ]
+    )
+}}
+
+select
+  order_
 ```
+
+### 🔴 order_details
+
+- **URN:** `urn:li:dataset:(urn:li:dataPlatform:looker,b2fd91.order-entry-looker.view.order_details,PROD)`
+- **Type:** dataset
+- **Classification:** `silent_corruption` (critical)
+- **Detection latency:** short (~12h, medium confidence) — Freshness SLA breach will trigger alert within SLA window
+
+Column 'order_total' is referenced in SELECT or arithmetic expressions of order_details. Dropping it will produce silent NULL values or calculation errors.
+
+Affected queries:
+
 ```sql
-ORDER_DETAILS_Table = ANALYTICS_Schema{[Name="ORDER_DETAILS",Kind="Table"]}[Data]
+# The name of this view in Looker is "Order Details"
+view: order_details {
+  # The sql_table_name parameter indicates the underlying database table
+  # to be used for all fields in this view.
+  sql_ta
 ```
 
 ### 🔴 ORDER_HISTORY
@@ -65,7 +100,7 @@ ORDER_DETAILS_Table = ANALYTICS_Schema{[Name="ORDER_DETAILS",Kind="Table"]}[Data
 - **URN:** `urn:li:dataset:(urn:li:dataPlatform:snowflake,b2fd91.order_entry_db.analytics.order_history,PROD)`
 - **Type:** dataset
 - **Classification:** `silent_corruption` (critical)
-- **Detection latency:** long (~168h, low confidence) — Failure will only surface during scheduled audits or incident investigation
+- **Detection latency:** short (~12h, medium confidence) — Freshness SLA breach will trigger alert within SLA window
 
 Column 'order_total' is referenced in SELECT or arithmetic expressions of ORDER_HISTORY. Dropping it will produce silent NULL values or calculation errors. (Established from DataHub column-level lineage: no transformation logic is published for this consumer, but its lineage records this column as an upstream source.)
 
@@ -74,7 +109,7 @@ Column 'order_total' is referenced in SELECT or arithmetic expressions of ORDER_
 - **URN:** `urn:li:dataset:(urn:li:dataPlatform:powerbi,b2fd91.datahub_order_entries.Customer_Analytics_Measures,PROD)`
 - **Type:** dataset
 - **Classification:** `silent_corruption` (critical)
-- **Detection latency:** long (~168h, low confidence) — Failure will only surface during scheduled audits or incident investigation
+- **Detection latency:** short (~12h, medium confidence) — Freshness SLA breach will trigger alert within SLA window
 
 Column 'order_total' is referenced in SELECT or arithmetic expressions of Customer Analytics Measures. Dropping it will produce silent NULL values or calculation errors.
 
@@ -92,7 +127,7 @@ AVERAGEX(
 - **URN:** `urn:li:dataset:(urn:li:dataPlatform:powerbi,b2fd91.datahub_order_entries.Essential_KPI_Measures,PROD)`
 - **Type:** dataset
 - **Classification:** `silent_corruption` (critical)
-- **Detection latency:** long (~168h, low confidence) — Failure will only surface during scheduled audits or incident investigation
+- **Detection latency:** short (~12h, medium confidence) — Freshness SLA breach will trigger alert within SLA window
 
 Column 'order_total' is referenced in SELECT or arithmetic expressions of Essential KPI Measures. Dropping it will produce silent NULL values or calculation errors.
 
@@ -107,7 +142,7 @@ SUMX('ORDER_DETAILS', 'ORDER_DETAILS'[order_total])
 - **URN:** `urn:li:dataset:(urn:li:dataPlatform:tableau,b2fd91.37fcfb15-34ae-973a-5ae3-cf63691d48e3,PROD)`
 - **Type:** dataset
 - **Classification:** `silent_corruption` (critical)
-- **Detection latency:** long (~168h, low confidence) — Failure will only surface during scheduled audits or incident investigation
+- **Detection latency:** short (~12h, medium confidence) — Freshness SLA breach will trigger alert within SLA window
 
 Column 'order_total' is referenced in SELECT or arithmetic expressions of Custom SQL Query. Dropping it will produce silent NULL values or calculation errors.
 
@@ -128,7 +163,7 @@ GROU
 - **URN:** `urn:li:dataset:(urn:li:dataPlatform:tableau,b2fd91.8bfe7483-1c9a-a0e1-ec84-57207dd37a15,PROD)`
 - **Type:** dataset
 - **Classification:** `silent_corruption` (critical)
-- **Detection latency:** long (~168h, low confidence) — Failure will only surface during scheduled audits or incident investigation
+- **Detection latency:** short (~12h, medium confidence) — Freshness SLA breach will trigger alert within SLA window
 
 Column 'order_total' is referenced in SELECT or arithmetic expressions of Custom SQL Query. Dropping it will produce silent NULL values or calculation errors.
 
@@ -143,43 +178,13 @@ SELECT
     AVG(discount_percent) as aver
 ```
 
-### 🟡 order_history
-
-- **URN:** `urn:li:dataset:(urn:li:dataPlatform:dbt,b2fd91.ORDER_ENTRY_DB.analytics.order_history,PROD)`
-- **Type:** dataset
-- **Classification:** `assertion_failure` (critical)
-
-The schema change drops the 'order_total' column, which is referenced in the consumer's query and has a NOT NULL assertion in the consumer's schema. This will cause an error when the query tries to select the dropped column, and the NOT NULL assertion will fail. The consumer's query will not run silently with wrong results, but will instead fail loudly due to the missing column.
-
-Affected queries:
-
-```sql
-select order_id, customer_id, order_status, order_total, updated_at::date as as_of_date from {{ ref('order_details') }}
-```
-
-### 🟢 Order Details
-
-- **URN:** `urn:li:dataset:(urn:li:dataPlatform:looker,b2fd91.order-entry.explore.order_details,PROD)`
-- **Type:** dataset
-- **Classification:** `safe` (low)
-
-The column 'order_total' is being dropped from the dataset, but it is not present in the consumer's schema fields. Therefore, the consumer is not affected by this change. The consumer's queries and data-quality assertions will continue to function as before.
-
 ### 🟢 Order Entry Dashboard
 
 - **URN:** `urn:li:dashboard:(tableau,b2fd91.843bf583-900b-f1ba-0532-b5e67a0373dc)`
 - **Type:** dashboard
 - **Classification:** `safe` (low)
 
-The consumer is not affected by this change because there are no SQL queries available that reference the source dataset, and no schema fields match the changed column. The change is a drop column operation, but without any dependent queries or schema fields, it does not impact the consumer. The lack of existing data-quality assertions or glossary terms on the affected column further supports this classification.
-
-### 🟢 order_details
-
-- **URN:** `urn:li:dataset:(urn:li:dataPlatform:looker,b2fd91.order-entry-looker.view.order_details,PROD)`
-- **Type:** dataset
-- **Classification:** `safe` (low)
-
-The column 'order_total' is being dropped from the dataset, but it is not referenced in any of the consumer's queries or schema fields. Therefore, the consumer is not affected by this change. The consumer's queries and schema remain intact, with no potential for silent corruption or assertion failures.
+The consumer is not affected by this change because no SQL queries referencing the source dataset are available, and there are no schema fields or data-quality assertions that would be impacted by the drop of the 'order_total' column. The change is effectively isolated from the downstream consumer. The lack of queries and schema fields matching the changed column indicates no potential for silent corruption or assertion failures.
 
 ### 🟢 datahub_order_entries
 
@@ -187,7 +192,15 @@ The column 'order_total' is being dropped from the dataset, but it is not refere
 - **Type:** dashboard
 - **Classification:** `safe` (low)
 
-The consumer is not affected by this change because no SQL queries referencing the source dataset are available, and there are no schema fields or existing data-quality assertions on this consumer that would be impacted by the drop of the 'order_total' column.
+Column 'order_total' was not found in datahub_order_entries's queries or schema fields.
+
+### 🟢 ORDER_DETAILS
+
+- **URN:** `urn:li:dataset:(urn:li:dataPlatform:powerbi,b2fd91.datahub_order_entries.ORDER_DETAILS,PROD)`
+- **Type:** dataset
+- **Classification:** `safe` (low)
+
+Column 'order_total' was not found in ORDER_DETAILS's queries or schema fields.
 
 ### 🟢 Promotions
 
@@ -195,7 +208,7 @@ The consumer is not affected by this change because no SQL queries referencing t
 - **Type:** dataset
 - **Classification:** `safe` (low)
 
-The consumer's schema fields do not match the dropped column 'order_total', and there are no SQL queries available that reference the source dataset. Therefore, the consumer is not affected by this change.
+Column 'order_total' was not found in Promotions's queries or schema fields.
 
 ### 🟢 Order Mode
 
@@ -203,7 +216,7 @@ The consumer's schema fields do not match the dropped column 'order_total', and 
 - **Type:** dataset
 - **Classification:** `safe` (low)
 
-The consumer's schema does not have any fields that directly reference the dropped column 'order_total'. Additionally, there are no SQL queries available that use this column, indicating that the consumer is not affected by this change. The existing fields in the consumer schema, such as AVERAGE_ORDER_VALUE and TOTAL_REVENUE, do not seem to be directly impacted by the removal of 'order_total'.
+Column 'order_total' was not found in Order Mode's queries or schema fields.
 
 ### 🟢 Orders By Day
 
@@ -211,7 +224,7 @@ The consumer's schema does not have any fields that directly reference the dropp
 - **Type:** dataset
 - **Classification:** `safe` (low)
 
-The consumer schema does not contain a field that matches the dropped column 'order_total', and there are no SQL queries available that reference the source dataset. Therefore, the consumer is not affected by this change.
+Column 'order_total' was not found in Orders By Day's queries or schema fields.
 
 ### 🟢 Top Product Category
 
@@ -219,39 +232,39 @@ The consumer schema does not contain a field that matches the dropped column 'or
 - **Type:** dataset
 - **Classification:** `safe` (low)
 
-The consumer is not affected by this change because the dropped column 'order_total' does not appear in any of the consumer's queries, and the consumer's schema has no field whose name or type matches the changed column. The consumer's fields such as ORDERS_COUNT, Top Product Categories, TOTAL_REVENUE, Category Name, and AVERAGE_ORDER_VALUE are not impacted by the drop of 'order_total'.
+Column 'order_total' was not found in Top Product Category's queries or schema fields.
 
-### 🟢 b2fd91.89f38fd7-058d-b66a-6db0-4f85f105468a
+### 🟢 Orders By Month
 
 - **URN:** `urn:li:chart:(tableau,b2fd91.89f38fd7-058d-b66a-6db0-4f85f105468a)`
 - **Type:** chart
 - **Classification:** `safe` (low)
 
-The consumer is not affected by this change because no SQL queries referencing the source dataset are available, and there are no schema fields or existing data-quality assertions on this consumer that would be impacted by the drop of the 'order_total' column.
+Column 'order_total' was not found in Orders By Month's queries or schema fields.
 
-### 🟢 b2fd91.b8c660a8-10ea-e32a-b823-fa655e1c2f43
+### 🟢 Popular Products Categories
 
 - **URN:** `urn:li:chart:(tableau,b2fd91.b8c660a8-10ea-e32a-b823-fa655e1c2f43)`
 - **Type:** chart
 - **Classification:** `safe` (low)
 
-The consumer is not affected by this change because there are no SQL queries available that reference the source dataset, and no schema fields match the changed column. The change is a drop column operation, but without any dependent queries or schema fields, it does not impact the consumer. The lack of existing data-quality assertions or glossary terms on the affected column further supports this classification.
+Column 'order_total' was not found in Popular Products Categories's queries or schema fields.
 
-### 🟢 b2fd91.e051d978-989f-a329-5458-e01721b05570
+### 🟢 Promotions
 
 - **URN:** `urn:li:chart:(tableau,b2fd91.e051d978-989f-a329-5458-e01721b05570)`
 - **Type:** chart
 - **Classification:** `safe` (low)
 
-Column 'order_total' was not found in b2fd91.e051d978-989f-a329-5458-e01721b05570's queries or schema fields.
+Column 'order_total' was not found in Promotions's queries or schema fields.
 
-### 🟢 b2fd91.e36d7772-ac4d-4fd0-a893-aec88f3aa13e
+### 🟢 Order Mode
 
 - **URN:** `urn:li:chart:(tableau,b2fd91.e36d7772-ac4d-4fd0-a893-aec88f3aa13e)`
 - **Type:** chart
 - **Classification:** `safe` (low)
 
-Column 'order_total' was not found in b2fd91.e36d7772-ac4d-4fd0-a893-aec88f3aa13e's queries or schema fields.
+Column 'order_total' was not found in Order Mode's queries or schema fields.
 
 ### 🟢 Order Entry Dashboard
 
@@ -301,69 +314,69 @@ Column 'order_total' was not found in Custom SQL Query's queries or schema field
 
 Column 'order_total' was not found in Custom SQL Query's queries or schema fields.
 
-### 🟢 b2fd91.dashboard_elements.221
+### 🟢 Popular Products
 
 - **URN:** `urn:li:chart:(looker,b2fd91.dashboard_elements.221)`
 - **Type:** chart
 - **Classification:** `safe` (low)
 
-Column 'order_total' was not found in b2fd91.dashboard_elements.221's queries or schema fields.
+Column 'order_total' was not found in Popular Products's queries or schema fields.
 
-### 🟢 b2fd91.dashboard_elements.222
+### 🟢 Promotions
 
 - **URN:** `urn:li:chart:(looker,b2fd91.dashboard_elements.222)`
 - **Type:** chart
 - **Classification:** `safe` (low)
 
-Column 'order_total' was not found in b2fd91.dashboard_elements.222's queries or schema fields.
+Column 'order_total' was not found in Promotions's queries or schema fields.
 
-### 🟢 b2fd91.dashboard_elements.223
+### 🟢 Order Mode
 
 - **URN:** `urn:li:chart:(looker,b2fd91.dashboard_elements.223)`
 - **Type:** chart
 - **Classification:** `safe` (low)
 
-Column 'order_total' was not found in b2fd91.dashboard_elements.223's queries or schema fields.
+Column 'order_total' was not found in Order Mode's queries or schema fields.
 
-### 🟢 b2fd91.dashboard_elements.224
+### 🟢 Orders by Day
 
 - **URN:** `urn:li:chart:(looker,b2fd91.dashboard_elements.224)`
 - **Type:** chart
 - **Classification:** `safe` (low)
 
-Column 'order_total' was not found in b2fd91.dashboard_elements.224's queries or schema fields.
+Column 'order_total' was not found in Orders by Day's queries or schema fields.
 
-### 🟢 b2fd91.pages.66666666-7777-8888-9999-000000000000.217abe0d5c1cd421c384
+### 🟢 Customer Analysis
 
 - **URN:** `urn:li:chart:(powerbi,b2fd91.pages.66666666-7777-8888-9999-000000000000.217abe0d5c1cd421c384)`
 - **Type:** chart
 - **Classification:** `safe` (low)
 
-Column 'order_total' was not found in b2fd91.pages.66666666-7777-8888-9999-000000000000.217abe0d5c1cd421c384's queries or schema fields.
+Column 'order_total' was not found in Customer Analysis's queries or schema fields.
 
-### 🟢 b2fd91.pages.66666666-7777-8888-9999-000000000000.3f48c0bf859b2d14dcd0
+### 🟢 Geographics
 
 - **URN:** `urn:li:chart:(powerbi,b2fd91.pages.66666666-7777-8888-9999-000000000000.3f48c0bf859b2d14dcd0)`
 - **Type:** chart
 - **Classification:** `safe` (low)
 
-Column 'order_total' was not found in b2fd91.pages.66666666-7777-8888-9999-000000000000.3f48c0bf859b2d14dcd0's queries or schema fields.
+Column 'order_total' was not found in Geographics's queries or schema fields.
 
-### 🟢 b2fd91.pages.66666666-7777-8888-9999-000000000000.83a9aaa3207edd6c721e
+### 🟢 Executive Summary
 
 - **URN:** `urn:li:chart:(powerbi,b2fd91.pages.66666666-7777-8888-9999-000000000000.83a9aaa3207edd6c721e)`
 - **Type:** chart
 - **Classification:** `safe` (low)
 
-Column 'order_total' was not found in b2fd91.pages.66666666-7777-8888-9999-000000000000.83a9aaa3207edd6c721e's queries or schema fields.
+Column 'order_total' was not found in Executive Summary's queries or schema fields.
 
-### 🟢 b2fd91.pages.66666666-7777-8888-9999-000000000000.85e432543b30346a0507
+### 🟢 DAX Visual
 
 - **URN:** `urn:li:chart:(powerbi,b2fd91.pages.66666666-7777-8888-9999-000000000000.85e432543b30346a0507)`
 - **Type:** chart
 - **Classification:** `safe` (low)
 
-Column 'order_total' was not found in b2fd91.pages.66666666-7777-8888-9999-000000000000.85e432543b30346a0507's queries or schema fields.
+Column 'order_total' was not found in DAX Visual's queries or schema fields.
 
 ### 🟢 ORDER_DETAILS_REPLICA
 
@@ -381,29 +394,68 @@ The agent decided these were warranted by the risk level and performed them with
 - Attached the impact report to the dataset (institutional memory)
 - Wrote an impact warning into the dataset description
 
-Report URL written into DataHub: `http://localhost:8501/report/82d5c2a1-02c0-45b2-bf2b-db93abdac9d2`
+Report URL written into DataHub: `http://localhost:8501/report/6b6d15e5-41e8-400f-8672-3430f9019360`
 
 ## Agent narrative
 
-### Critical Risk: Do Not Proceed Without Fixing Downstream Consumers
-The proposed schema change to drop the `order_total` column from the `snowflake.b2fd91.order_entry_db.analytics.order_details` dataset poses a **critical risk** to data integrity. 
+🚨 **This change is dangerous.** Dropping this column will silently corrupt data in 8 out of 34 downstream systems — and they won't know it's happening.
 
-### Impacted Consumers and Reasons
-The following consumers will be affected by this change, leading to **silent corruption**:
-- `ORDER_DETAILS` dataset: The consumer's schema includes the `ORDER_TOTAL` field, which is being dropped, and lacks explicit NULL guards or type checks.
-- `ORDER_HISTORY` dataset: The column `order_total` is referenced in SELECT or arithmetic expressions, which will produce silent NULL values or calculation errors after the drop.
-- `Customer Analytics Measures` dataset: Similar to `ORDER_HISTORY`, `order_total` is used in expressions, leading to silent corruption.
-- `Essential KPI Measures` dataset: This dataset also references `order_total` in expressions, causing silent corruption upon the column's removal.
-- Two instances of `Custom SQL Query` datasets: Both reference `order_total` and will silently corrupt data after the drop.
+### 🔴 What will silently break
 
-### Detection Latency
-The worst detection latency for these silent corruptions is **long, approximately 168 hours**. This means that incorrect data could be generated and used in decision-making processes for up to a week before the issue is detected, assuming no additional checks or audits are in place.
+**Order Details** (dataset on dataset)
+> Column 'order_total' is referenced in SELECT or arithmetic expressions of Order Details. Dropping it will produce silent NULL values or calculation errors. (Inferred from schema only: no transformation logic or column lineage is published for this consumer, but it exposes a field of the same name.)
 
-### Governance Actions
-To mitigate these risks, I have taken the following governance actions:
-- Added a deprecation tag to the affected `order_total` column.
-- Saved the full impact report as a DataHub document for future reference.
-- Updated the dataset description with an impact warning to inform users of the potential consequences of this schema change.
+_Time to notice: **short** (~12 hours) — Freshness SLA breach will trigger alert within SLA window_
 
-### Recommendation
-**Do not proceed with the schema change without first addressing the impacted downstream consumers**. It is crucial to update the affected datasets and queries to either remove references to the `order_total` column or implement appropriate handling for the column's removal, such as adding NULL checks or modifying arithmetic expressions. Only after these adjustments have been made can the schema change be safely deployed.
+**order_history** (dataset on dataset)
+> Column 'order_total' is referenced in SELECT or arithmetic expressions of order_history. Dropping it will produce silent NULL values or calculation errors.
+
+_Time to notice: **short** (~12 hours) — Freshness SLA breach will trigger alert within SLA window_
+
+**order_details** (dataset on dataset)
+> Column 'order_total' is referenced in SELECT or arithmetic expressions of order_details. Dropping it will produce silent NULL values or calculation errors.
+
+_Time to notice: **short** (~12 hours) — Freshness SLA breach will trigger alert within SLA window_
+
+**ORDER_HISTORY** (dataset on dataset)
+> Column 'order_total' is referenced in SELECT or arithmetic expressions of ORDER_HISTORY. Dropping it will produce silent NULL values or calculation errors. (Established from DataHub column-level lineage: no transformation logic is published for this consumer, but its lineage records this column as an upstream source.)
+
+_Time to notice: **short** (~12 hours) — Freshness SLA breach will trigger alert within SLA window_
+
+**Customer Analytics Measures** (dataset on dataset)
+> Column 'order_total' is referenced in SELECT or arithmetic expressions of Customer Analytics Measures. Dropping it will produce silent NULL values or calculation errors.
+
+_Time to notice: **short** (~12 hours) — Freshness SLA breach will trigger alert within SLA window_
+
+**Essential KPI Measures** (dataset on dataset)
+> Column 'order_total' is referenced in SELECT or arithmetic expressions of Essential KPI Measures. Dropping it will produce silent NULL values or calculation errors.
+
+_Time to notice: **short** (~12 hours) — Freshness SLA breach will trigger alert within SLA window_
+
+**Custom SQL Query** (dataset on dataset)
+> Column 'order_total' is referenced in SELECT or arithmetic expressions of Custom SQL Query. Dropping it will produce silent NULL values or calculation errors.
+
+_Time to notice: **short** (~12 hours) — Freshness SLA breach will trigger alert within SLA window_
+
+**Custom SQL Query** (dataset on dataset)
+> Column 'order_total' is referenced in SELECT or arithmetic expressions of Custom SQL Query. Dropping it will produce silent NULL values or calculation errors.
+
+_Time to notice: **short** (~12 hours) — Freshness SLA breach will trigger alert within SLA window_
+
+### 🟢 Unaffected
+
+Order Entry Dashboard, datahub_order_entries, ORDER_DETAILS, Promotions, Order Mode, Orders By Day, Top Product Category, Orders By Month, Popular Products Categories, Promotions, Order Mode, Order Entry Dashboard, Geographic Measures, Product Perfromance Measures, Time Inteligence Measures, Custom SQL Query, Custom SQL Query, Popular Products, Promotions, Order Mode, Orders by Day, Customer Analysis, Geographics, Executive Summary, DAX Visual, ORDER_DETAILS_REPLICA — no references to this column found.
+
+### 🤖 Actions I took automatically
+
+✓ Marked the column as deprecated in DataHub so others are warned
+
+✓ Saved this full analysis as a document in DataHub for future reference
+
+✓ Added a warning to the dataset description visible to all users
+
+
+---
+**Recommendation:** Do NOT proceed. Fix all affected consumers first, or accept the risk of silently corrupt data reaching dashboards and ML models.
+
+<!-- cascade-summary: {"goal": "Drop order_total from order_details", "risk": "critical", "silent": 8, "assertion": 0, "safe": 26, "consumers": 34} -->

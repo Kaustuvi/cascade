@@ -215,49 +215,106 @@ class DataHubWriter:
             return []
 
     async def save_report_document(self, dataset_urn: str, report: FailureReport) -> bool:
-        """Save the impact report link via DataHub's addLink GraphQL mutation.
+        """Attach the impact report link via DataHub's addLink GraphQL mutation.
 
-        Uses the same mutation the DataHub UI uses when a user manually adds a
-        link. This appends to existing links rather than replacing them and
-        reflects in the UI immediately.
+        Uses the same mutation the DataHub UI uses when a user adds a link by
+        hand, which appends to existing links instead of replacing them — a REST
+        upsert of ``institutionalMemory`` would destroy the dataset's existing
+        documentation links.
+
+        Written to every sibling. The UI renders the Documentation tab from the
+        *primary* sibling only, so a link attached solely to the named URN is
+        stored correctly and still never displayed — the same trap that affects
+        :meth:`update_description`.
         """
+        report_url = f"{self.public_url}/report/{report.report_id}"
+        label = (
+            f"Cascade Impact Report ({report.summary.overall_risk.upper()}): "
+            f"{report.summary.silent_corruption_count} silent, "
+            f"{report.summary.assertion_failure_count} assertion, "
+            f"{report.summary.safe_count} safe of "
+            f"{report.total_consumers_analyzed} consumers"
+        )
+
         try:
-            report_url = f"{self.public_url}/report/{report.report_id}"
-            label = (
-                f"Cascade Impact Report ({report.summary.overall_risk.upper()}): "
-                f"{report.summary.silent_corruption_count} silent, "
-                f"{report.summary.assertion_failure_count} assertion, "
-                f"{report.summary.safe_count} safe of "
-                f"{report.total_consumers_analyzed} consumers"
+            targets = [dataset_urn] + await self._get_siblings(dataset_urn)
+        except Exception as e:
+            logger.warning(f"Could not resolve siblings for {dataset_urn}: {e}")
+            targets = [dataset_urn]
+
+        written: list[str] = []
+        already: list[str] = []
+        for target in targets:
+            if await self._has_link(target, report_url):
+                already.append(target)
+                continue
+            if await self._add_link(target, report_url, label):
+                written.append(target)
+
+        if written:
+            logger.info(
+                f"Attached report link {report.report_id} to "
+                f"{len(written)} entity/entities: {written}"
+            )
+        elif already:
+            # Re-running the same analysis is a no-op, not a failure.
+            logger.info(
+                f"Report link {report.report_id} already present on "
+                f"{len(already)} entity/entities"
             )
 
-            mutation = {
-                "operationName": "addLink",
-                "variables": {
-                    "input": {
-                        "linkUrl": report_url,
-                        "label": label,
-                        "resourceUrn": dataset_urn,
-                    }
-                },
-                "query": "mutation addLink($input: AddLinkInput!) {\n  addLink(input: $input)\n}\n",
-            }
+        return bool(written or already)
 
-            # addLink goes through the frontend GraphQL proxy (port 9002 by default)
-            # but also works on GMS directly at /api/graphql
-            graphql_url = self.gms_url + "/api/graphql"
+    async def _add_link(self, target_urn: str, url: str, label: str) -> bool:
+        """Run the addLink mutation for a single entity."""
+        mutation = {
+            "operationName": "addLink",
+            "variables": {
+                "input": {
+                    "linkUrl": url,
+                    "label": label,
+                    "resourceUrn": target_urn,
+                }
+            },
+            "query": "mutation addLink($input: AddLinkInput!) {\n  addLink(input: $input)\n}\n",
+        }
+        try:
             async with httpx.AsyncClient(timeout=30.0) as client:
-                resp = await client.post(graphql_url, json=mutation)
+                resp = await client.post(self.gms_url + "/api/graphql", json=mutation)
                 resp.raise_for_status()
                 data = resp.json()
-                if data.get("data", {}).get("addLink") is True:
-                    logger.info(f"Saved report link {report.report_id} for {dataset_urn}")
-                    return True
-                else:
-                    logger.warning(f"addLink returned unexpected response for {dataset_urn}: {data}")
-                    return False
+            if data.get("data", {}).get("addLink") is True:
+                return True
+            logger.warning(f"addLink returned unexpected response for {target_urn}: {data}")
+            return False
         except Exception as e:
-            logger.error(f"Failed to save report document for {dataset_urn}: {e}")
+            logger.error(f"addLink failed for {target_urn}: {e}")
+            return False
+
+    async def _has_link(self, dataset_urn: str, url: str) -> bool:
+        """True when *url* is already in the entity's institutional memory.
+
+        Keeps re-running an analysis from stacking duplicate links for the same
+        report.
+        """
+        gql = (
+            "query($urn:String!){ dataset(urn:$urn){ "
+            "institutionalMemory{ elements{ url } } } }"
+        )
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                resp = await client.post(
+                    self.gms_url + "/api/graphql",
+                    json={"query": gql, "variables": {"urn": dataset_urn}},
+                )
+                if resp.status_code != 200:
+                    return False
+                data = resp.json().get("data") or {}
+                block = ((data.get("dataset") or {}).get("institutionalMemory")) or {}
+                return any(
+                    e.get("url") == url for e in (block.get("elements") or [])
+                )
+        except Exception:
             return False
 
     async def add_glossary_term(self, dataset_urn: str, term: str) -> bool:

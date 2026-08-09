@@ -99,8 +99,9 @@ nothing; the decision itself is part of the behaviour.
 
 ## Live mode results
 
-Verified against DataHub v1.5.0.6 with the `showcase-ecommerce` datapack. `order_details` has 34
-downstream consumers across Snowflake, dbt, Looker, PowerBI and Tableau, traversed to 4 degrees.
+Verified against DataHub Core v1.5.0 with the `showcase-ecommerce` datapack, read through
+DataHub's MCP Server. `order_details` has 34 downstream consumers across Snowflake, dbt, Looker,
+PowerBI and Tableau.
 
 **Rule-based** (`CASCADE_LLM_PROVIDER` unset) — deterministic, reproduces exactly:
 
@@ -119,18 +120,18 @@ Note the evidence mix in the first row: 6 consumers caught from transformation l
 column-level lineage alone (`ORDER_HISTORY`, which publishes no logic), 1 from schema only. Each
 explanation states which signal it used.
 
-**With an LLM configured** — one captured run:
+**With Groq configured** (the captures in [`examples/`](examples/)):
 
 | Prompt | Result |
 |---|---|
-| `Drop order_total from order_details` | `CRITICAL` — 6 silent, 1 assertion, 27 safe |
-| `Change order_total to INTEGER in order_details` | `CRITICAL` — 9 silent, 0 assertion, 25 safe |
-| `Make customer_id nullable in order_details` | `HIGH` — 6 silent, 1 assertion, 27 safe |
-| `Rename cust_email to customer_email in order_details` | `HIGH` — 4 silent, 0 assertion, 30 safe |
+| `Drop order_total from order_details` | `CRITICAL` — 8 silent, 0 assertion, 26 safe |
+| `Change order_total to INTEGER in order_details` | `CRITICAL` — 8 silent, 0 assertion, 26 safe |
+| `Make customer_id nullable in order_details` | `HIGH` — 6 silent, 0 assertion, 28 safe |
+| `Rename cust_email to customer_email in order_details` | `CRITICAL` — 2 silent, 0 assertion, 32 safe |
 
-Expect these to move by a consumer or two between runs — LLM classification isn't deterministic,
-and the risk tier rather than the exact count is the stable signal. Full captures with every
-per-consumer explanation are in [`examples/`](examples/).
+With a well-rested LLM key the counts can shift by a consumer or two — LLM classification isn't
+deterministic, and the risk tier rather than the exact count is the stable signal. Full captures
+with every per-consumer explanation are in [`examples/`](examples/).
 
 > The consumer count is identical for all four prompts because DataHub lineage is dataset-level.
 > The column you name changes how each consumer is *classified*, not which consumers are found.
@@ -157,9 +158,19 @@ Expect:
 | `editableProperties.description` | existing text, then an appended `[CASCADE IMPACT WARNING]` block |
 | `institutionalMemory.elements` | an entry pointing at `http://localhost:8501/report/<report-id>` |
 
-Description and report link are **appended**, not overwritten — existing documentation and any
-pre-existing dbt links survive. Re-running an analysis adds another report link rather than
-replacing the previous one.
+Description and report link are **appended**, not overwritten — existing documentation and the
+dataset's own dbt links survive. Re-running the same analysis is a no-op rather than stacking a
+duplicate link.
+
+Both are written to **every sibling** of the dataset. DataHub renders the Documentation tab from
+the primary sibling only, so check the dbt sibling too:
+
+```bash
+curl -s -X POST http://localhost:8080/api/graphql \
+  -H "Content-Type: application/json" \
+  -d '{"query":"query($urn:String!){ dataset(urn:$urn){ institutionalMemory{ elements{ url label } } } }","variables":{"urn":"urn:li:dataset:(urn:li:dataPlatform:dbt,b2fd91.ORDER_ENTRY_DB.analytics.order_details,PROD)"}}' \
+  | python -m json.tool
+```
 
 In the UI: dataset-level tag on the header, column-level tag in the **Schema** tab next to
 `order_total`, description in **About**, report link under **Documentation**. Hard-refresh
@@ -179,5 +190,5 @@ warning and the reasoning without running Cascade themselves.
 | Everything classified `safe` in live mode | Datapack not loaded — run `datahub datapack load showcase-ecommerce` |
 | `429 Too Many Requests` | LLM free-tier rate limit. Wait a minute, or unset `CASCADE_LLM_PROVIDER` to run rule-based |
 | `FixtureNotFoundError` | A demo-mode prompt naming a dataset outside the fixture set. Use the prompts above |
-| Report link 404s | Server restarted since the analysis. Re-run it |
+| Report link 404s | The `.cascade_reports/` directory was deleted or moved. Reports persist across restarts otherwise |
 | Analysis is slow on first run | Cold lineage traversal against DataHub. Run one throwaway query to warm it |

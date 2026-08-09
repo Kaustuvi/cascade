@@ -14,6 +14,14 @@ Run it with DataHub up and (ideally) an LLM key configured:
     export CASCADE_LLM_API_KEY=<key>
     python scripts/capture_examples.py
 
+Name one or more scenarios to re-capture only those, which is useful when a
+free-tier rate limit leaves a scenario entirely rule-based:
+
+    python scripts/capture_examples.py rename_cust_email make_customer_id_nullable
+
+The index is rebuilt from every capture on disk, so a partial run updates the
+rows it touched and leaves the others intact.
+
 It works in demo mode too, and labels the output accordingly, but live mode is
 what makes the examples worth reading.
 """
@@ -21,6 +29,7 @@ what makes the examples worth reading.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import sys
 from datetime import datetime, timezone
@@ -41,8 +50,12 @@ from cascade.config import (  # noqa: E402
 from cascade.core.analyzer import ImpactAnalyzer  # noqa: E402
 from cascade.core.latency import DetectionLatencyEstimator  # noqa: E402
 from cascade.core.parser import schema_change_to_description  # noqa: E402
+from cascade.core.report import ReportGenerator  # noqa: E402
 
 EXAMPLES_DIR = REPO_ROOT / "examples"
+
+# Seconds to wait between scenarios when an LLM is configured.
+LLM_COOLDOWN_SECONDS = 75
 
 # (output filename stem, prompt) — mirrors the example buttons in the web UI
 # and the prompt set documented in DEMO.md.
@@ -207,10 +220,44 @@ def _render(goal: str, response, config) -> str:
     out.append(response.narrative)
     out.append("")
 
+    # Machine-readable summary so the index can be rebuilt from the files on
+    # disk. Without this, capturing a subset of scenarios would regenerate the
+    # index with only those rows and silently drop the rest.
+    out.append(
+        "<!-- cascade-summary: "
+        + json.dumps(
+            {
+                "goal": goal,
+                "risk": summary.overall_risk,
+                "silent": summary.silent_corruption_count,
+                "assertion": summary.assertion_failure_count,
+                "safe": summary.safe_count,
+                "consumers": report.total_consumers_analyzed,
+            }
+        )
+        + " -->"
+    )
+    out.append("")
+
     return "\n".join(out)
 
 
-def _render_index(config, captured: list[tuple[str, str, object]]) -> str:
+_SUMMARY_MARKER = "<!-- cascade-summary: "
+
+
+def _read_summary(path: Path) -> dict | None:
+    """Recover a capture's summary from the marker embedded in its markdown."""
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.startswith(_SUMMARY_MARKER):
+                payload = line[len(_SUMMARY_MARKER):].rsplit("-->", 1)[0].strip()
+                return json.loads(payload)
+    except Exception:
+        return None
+    return None
+
+
+def _render_index(config, captured: list[tuple[str, str, object]]) -> str:  # noqa: ARG001
     out: list[str] = []
     out.append("# Example outputs\n")
     out.append(
@@ -221,12 +268,16 @@ def _render_index(config, captured: list[tuple[str, str, object]]) -> str:
     out.append("")
     out.append("| Example | Prompt | Risk | Silent / Assertion / Safe |")
     out.append("|---|---|---|---|")
-    for stem, goal, response in captured:
-        s = response.failure_report.summary
+    # Built from every capture present on disk, in the canonical scenario order,
+    # so re-running a single scenario updates its row without losing the others.
+    for stem, goal in SCENARIOS:
+        s = _read_summary(EXAMPLES_DIR / f"{stem}.md")
+        if not s:
+            continue
         out.append(
-            f"| [{stem}.md]({stem}.md) | {goal} | **{s.overall_risk.upper()}** "
-            f"| {s.silent_corruption_count} / {s.assertion_failure_count} "
-            f"/ {s.safe_count} |"
+            f"| [{stem}.md]({stem}.md) | {s.get('goal', goal)} "
+            f"| **{str(s.get('risk', '')).upper()}** "
+            f"| {s.get('silent')} / {s.get('assertion')} / {s.get('safe')} |"
         )
     out.append("")
     out.append(
@@ -236,7 +287,26 @@ def _render_index(config, captured: list[tuple[str, str, object]]) -> str:
     return "\n".join(out)
 
 
+def _selected_scenarios(argv: list[str]) -> list[tuple[str, str]]:
+    """Filter SCENARIOS by the stems named on the command line.
+
+    Free-tier LLM providers rate-limit partway through a full capture, leaving
+    some scenarios entirely rule-based. Re-running just the affected ones after a
+    cooldown is cheaper than redoing all four.
+    """
+    if not argv:
+        return SCENARIOS
+    wanted = set(argv)
+    unknown = wanted - {stem for stem, _ in SCENARIOS}
+    if unknown:
+        print(f"Unknown scenario(s): {', '.join(sorted(unknown))}")
+        print(f"Available: {', '.join(stem for stem, _ in SCENARIOS)}")
+        sys.exit(2)
+    return [(stem, goal) for stem, goal in SCENARIOS if stem in wanted]
+
+
 async def main() -> None:
+    scenarios = _selected_scenarios(sys.argv[1:])
     agent, config = _build_agent()
 
     if config.demo_mode:
@@ -250,7 +320,13 @@ async def main() -> None:
     EXAMPLES_DIR.mkdir(exist_ok=True)
     captured: list[tuple[str, str, object]] = []
 
-    for stem, goal in SCENARIOS:
+    for index, (stem, goal) in enumerate(scenarios):
+        if index and config.llm_provider:
+            # Free tiers meter by tokens-per-minute, and one scenario burns most
+            # of a minute's allowance. Pausing keeps later scenarios from
+            # silently degrading to rule-based verdicts.
+            print(f"  (pausing {LLM_COOLDOWN_SECONDS}s to stay inside LLM rate limits)")
+            await asyncio.sleep(LLM_COOLDOWN_SECONDS)
         print(f"Running: {goal}")
         try:
             response = await agent.run(goal)

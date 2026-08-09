@@ -2,15 +2,19 @@
 
 Assembles ImpactPrediction objects into a structured FailureReport,
 sorts predictions by severity, calculates summary statistics,
-and caches reports in-memory by report_id for later reference.
+and persists reports to disk so that links written into DataHub
+remain resolvable across server restarts.
 
 Requirements: 5.1, 5.2, 5.3, 5.4, 5.5
 """
 
 from __future__ import annotations
 
+import json
+import logging
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 
 from cascade.models.schemas import (
     FailureReport,
@@ -20,6 +24,8 @@ from cascade.models.schemas import (
     ReportSummary,
     SchemaChange,
 )
+
+logger = logging.getLogger(__name__)
 
 # Severity ordering for sorting predictions (lower = more severe)
 SEVERITY_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3}
@@ -41,14 +47,37 @@ LATENCY_ORDER = {
 }
 
 
+# Default persistence directory. Overridable via ``CASCADE_REPORTS_DIR`` env var
+# or the *reports_dir* constructor argument.
+_DEFAULT_REPORTS_DIR = Path(".cascade_reports")
+
+
 class ReportGenerator:
-    """Assembles and caches FailureReport objects from impact predictions.
+    """Assembles, caches and persists FailureReport objects.
+
+    Reports are written to disk as individual JSON files so that the report
+    links Cascade writes into DataHub (``/report/<id>``) remain resolvable even
+    after a server restart.
+
+    Args:
+        reports_dir: Directory for persisted reports. Created on first write.
+                     Defaults to ``.cascade_reports/`` in the working directory,
+                     overridable via the ``CASCADE_REPORTS_DIR`` environment
+                     variable.
 
     Requirements: 5.1, 5.2, 5.3, 5.4, 5.5
     """
 
-    def __init__(self) -> None:
+    def __init__(self, reports_dir: Path | str | None = None) -> None:
+        import os
+
+        if reports_dir is not None:
+            self._dir = Path(reports_dir)
+        else:
+            self._dir = Path(os.environ.get("CASCADE_REPORTS_DIR", str(_DEFAULT_REPORTS_DIR)))
+
         self._cache: dict[str, FailureReport] = {}
+        self._load_from_disk()
 
     def generate_report(
         self,
@@ -129,8 +158,9 @@ class ReportGenerator:
             predictions=sorted_predictions,
         )
 
-        # Cache the report by its ID (Requirements: 5.2)
+        # Cache and persist the report (Requirements: 5.2)
         self._cache[report.report_id] = report
+        self._persist(report)
         return report
 
     def get_report(self, report_id: str) -> FailureReport | None:
@@ -153,6 +183,34 @@ class ReportGenerator:
             List of report_id strings currently in the cache.
         """
         return list(self._cache.keys())
+
+    # ------------------------------------------------------------------
+    # Persistence
+    # ------------------------------------------------------------------
+
+    def _persist(self, report: FailureReport) -> None:
+        """Write a report to disk as a JSON file named by its ID."""
+        try:
+            self._dir.mkdir(parents=True, exist_ok=True)
+            path = self._dir / f"{report.report_id}.json"
+            path.write_text(report.model_dump_json(indent=2), encoding="utf-8")
+        except Exception as e:
+            logger.warning("Could not persist report %s: %s", report.report_id, e)
+
+    def _load_from_disk(self) -> None:
+        """Load any previously persisted reports into the in-memory cache."""
+        if not self._dir.is_dir():
+            return
+        loaded = 0
+        for path in self._dir.glob("*.json"):
+            try:
+                report = FailureReport.model_validate_json(path.read_text(encoding="utf-8"))
+                self._cache[report.report_id] = report
+                loaded += 1
+            except Exception as e:
+                logger.debug("Skipping invalid report file %s: %s", path.name, e)
+        if loaded:
+            logger.info("Loaded %d persisted report(s) from %s", loaded, self._dir)
 
 
 def _calculate_overall_risk(
